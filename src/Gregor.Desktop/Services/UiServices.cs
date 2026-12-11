@@ -1,0 +1,40 @@
+using Avalonia.Controls;
+using Avalonia.Input.Platform;
+using Gregor.Core;
+using Gregor.Desktop.ViewModels;
+using Gregor.Desktop.Views;
+
+namespace Gregor.Desktop.Services;
+
+/// <summary>Dialogs and clipboard, behind an interface so ViewModels stay testable and UI-free.</summary>
+public interface IDialogService
+{
+    Task<ClusterConnection?> EditConnectionAsync(ClusterConnection? existing);
+    Task<ProduceResult?> ProduceAsync(ProduceViewModel vm);
+    Task CopyTextAsync(string text);
+}
+
+public sealed class AvaloniaDialogService(Func<Window?> owner, Func<ConnectionEditorViewModel> connectionEditor) : IDialogService
+{
+    public async Task<ClusterConnection?> EditConnectionAsync(ClusterConnection? existing)
+    {
+        var vm = connectionEditor();
+        vm.Load(existing);
+        var dialog = new ConnectionDialog { DataContext = vm };
+        vm.CloseRequested += result => dialog.Close(result);
+        return owner() is { } w ? await dialog.ShowDialog<ClusterConnection?>(w) : null;
+    }
+
+    public async Task<ProduceResult?> ProduceAsync(ProduceViewModel vm)
+    {
+        var dialog = new ProduceDialog { DataContext = vm };
+        vm.CloseRequested += result => dialog.Close(result);
+        return owner() is { } w ? await dialog.ShowDialog<ProduceResult?>(w) : null;
+    }
+
+    public async Task CopyTextAsync(string text)
+    {
+        if (owner() is { } w && TopLevel.GetTopLevel(w)?.Clipboard is { } clipboard)
+            await clipboard.SetTextAsync(text);
+    }
+}

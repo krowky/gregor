@@ -1,0 +1,70 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gregor.Desktop.ViewModels"
+        x:Class="Gregor.Desktop.Views.ConnectionDialog"
+        x:DataType="vm:ConnectionEditorViewModel"
+        Title="{Binding Title}" Width="560" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner">
+
+  <DockPanel>
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource G.Bar}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0" Padding="24,14">
+      <DockPanel>
+        <Button DockPanel.Dock="Left" Content="Test connection" Command="{Binding TestCommand}" />
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button Content="Cancel" Command="{Binding CancelCommand}" IsCancel="True" />
+          <Button Classes="primary" Content="Save" Command="{Binding SaveCommand}" IsDefault="True" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <StackPanel Margin="24,20" Spacing="16">
+      <TextBlock Classes="h1" Text="{Binding Title}" />
+
+      <Grid ColumnDefinitions="*,16,*" RowDefinitions="Auto,Auto">
+        <TextBlock Grid.Row="0" Grid.Column="0" Classes="eyebrow" Text="NAME" Margin="0,0,0,6" />
+        <TextBox Grid.Row="1" Grid.Column="0" Text="{Binding Name}" Watermark="local-dev" AutomationProperties.Name="Name" />
+        <TextBlock Grid.Row="0" Grid.Column="2" Classes="eyebrow" Text="SECURITY" Margin="0,0,0,6" />
+        <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SecurityProtocols}" SelectedItem="{Binding SecurityProtocol}" HorizontalAlignment="Stretch" AutomationProperties.Name="Security protocol" />
+      </Grid>
+
+      <StackPanel Spacing="6">
+        <TextBlock Classes="eyebrow" Text="BOOTSTRAP SERVERS" />
+        <TextBox Classes="mono" Text="{Binding BootstrapServers}" Watermark="host1:9092,host2:9092" AutomationProperties.Name="Bootstrap servers" />
+      </StackPanel>
+
+      <Border Classes="card" Padding="16" IsVisible="{Binding UsesSasl}">
+        <StackPanel Spacing="10">
+          <TextBlock Classes="eyebrow" Text="SASL" />
+          <ComboBox ItemsSource="{Binding SaslMechanisms}" SelectedItem="{Binding SaslMechanism}" HorizontalAlignment="Stretch" AutomationProperties.Name="SASL mechanism" />
+          <Grid ColumnDefinitions="*,12,*">
+            <TextBox Grid.Column="0" Text="{Binding SaslUsername}" Watermark="Username" AutomationProperties.Name="SASL username" />
+            <TextBox Grid.Column="2" Text="{Binding SaslPassword}" Watermark="Password" PasswordChar="•" AutomationProperties.Name="SASL password" />
+          </Grid>
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card" Padding="16">
+        <StackPanel Spacing="10">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="12" Text="optional" />
+            <TextBlock Classes="eyebrow" Text="SCHEMA REGISTRY" />
+          </DockPanel>
+          <TextBox Classes="mono" Text="{Binding SchemaRegistryUrl}" Watermark="http://localhost:8081" AutomationProperties.Name="Schema Registry URL" />
+          <Grid ColumnDefinitions="*,12,*">
+            <TextBox Grid.Column="0" Text="{Binding SchemaRegistryUsername}" Watermark="Username (if any)" AutomationProperties.Name="Schema Registry username" />
+            <TextBox Grid.Column="2" Text="{Binding SchemaRegistryPassword}" Watermark="Password" PasswordChar="•" AutomationProperties.Name="Schema Registry password" />
+          </Grid>
+          <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="Decodes Avro and JSON Schema messages. Protobuf shows its schema id." />
+        </StackPanel>
+      </Border>
+
+      <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding TestResult, Converter={x:Static ObjectConverters.IsNotNull}}">
+        <Ellipse Width="8" Height="8" Fill="{DynamicResource G.Accent}" IsVisible="{Binding TestSucceeded}" VerticalAlignment="Center" />
+        <TextBlock Text="{Binding TestResult}" TextWrapping="Wrap" MaxWidth="480"
+                   Foreground="{DynamicResource G.TextSecondary}" />
+      </StackPanel>
+      <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                 Text="Passwords are encrypted for your user account on Windows. On macOS and Linux the connections file is readable only by you." />
+    </StackPanel>
+  </DockPanel>
+</Window>

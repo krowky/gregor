@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Renders the desktop app headlessly against the docker-compose cluster and saves PNGs to ./screenshots.
+       Run tests/Gregor.E2E first (it seeds the data, including the Avro topic). -->
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Gregor.Desktop\Gregor.Desktop.csproj" />
+    <PackageReference Include="Avalonia.Headless" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Skia" Version="11.3.23" />
+  </ItemGroup>
+</Project>

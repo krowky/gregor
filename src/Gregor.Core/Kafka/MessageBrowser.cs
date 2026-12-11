@@ -62,7 +62,8 @@ public sealed class MessageBrowser(
             using var consumer = factory.CreateBrowsingConsumer(conn);
             var (assignments, endOffsets) = ResolveStartPositions(conn, consumer, req);
 
-            if (assignments.Count == 0) return;
+            var ranges = assignments.ToDictionary(a => a.Partition.Value, a => (Start: a.Offset.Value, End: endOffsets[a.Partition.Value]));
+            if (assignments.Count == 0) { req.OnCompleted?.Invoke(new BrowseStats(0, 0, ranges)); return; }
             consumer.Assign(assignments);
 
             var remaining = new HashSet<int>(assignments.Select(a => a.Partition.Value));
@@ -90,6 +91,7 @@ public sealed class MessageBrowser(
             }
 
             consumer.Close();
+            req.OnCompleted?.Invoke(new BrowseStats(scanned, emitted, ranges));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { error = ex; }

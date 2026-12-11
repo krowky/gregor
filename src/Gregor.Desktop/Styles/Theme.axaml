@@ -1,0 +1,60 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- Gregor design tokens (from the "Gregor UI" canvas). Dark is the reference; Light mirrors it. -->
+  <ResourceDictionary.ThemeDictionaries>
+    <ResourceDictionary x:Key="Dark">
+      <SolidColorBrush x:Key="G.Bg" Color="#0E1113" />
+      <SolidColorBrush x:Key="G.Panel" Color="#12171A" />
+      <SolidColorBrush x:Key="G.Bar" Color="#101518" />
+      <SolidColorBrush x:Key="G.Raised" Color="#182024" />
+      <SolidColorBrush x:Key="G.Selected" Color="#1B2428" />
+      <SolidColorBrush x:Key="G.RowSelected" Color="#16231E" />
+      <SolidColorBrush x:Key="G.Border" Color="#20272B" />
+      <SolidColorBrush x:Key="G.BorderStrong" Color="#263035" />
+      <SolidColorBrush x:Key="G.Text" Color="#E6EAEC" />
+      <SolidColorBrush x:Key="G.TextSecondary" Color="#A9B6BD" />
+      <SolidColorBrush x:Key="G.TextMuted" Color="#94A3AB" />
+      <SolidColorBrush x:Key="G.Accent" Color="#3DDC97" />
+      <SolidColorBrush x:Key="G.AccentSoft" Color="#1B2E27" />
+      <SolidColorBrush x:Key="G.OnAccent" Color="#06110C" />
+      <SolidColorBrush x:Key="G.Warning" Color="#F5A524" />
+      <SolidColorBrush x:Key="G.WarningSoft" Color="#2A2115" />
+      <SolidColorBrush x:Key="G.Danger" Color="#FF9D5C" />
+      <SolidColorBrush x:Key="G.DangerBorder" Color="#4A2E22" />
+      <SolidColorBrush x:Key="G.JsonKey" Color="#8EC7FF" />
+      <SolidColorBrush x:Key="G.JsonString" Color="#E6C98F" />
+      <SolidColorBrush x:Key="G.JsonNumber" Color="#C9B8FF" />
+      <SolidColorBrush x:Key="G.JsonLiteral" Color="#FF9D5C" />
+      <SolidColorBrush x:Key="G.Track" Color="#23302B" />
+    </ResourceDictionary>
+    <ResourceDictionary x:Key="Light">
+      <SolidColorBrush x:Key="G.Bg" Color="#F6F7F8" />
+      <SolidColorBrush x:Key="G.Panel" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="G.Bar" Color="#F0F2F4" />
+      <SolidColorBrush x:Key="G.Raised" Color="#EEF1F3" />
+      <SolidColorBrush x:Key="G.Selected" Color="#E6EBEE" />
+      <SolidColorBrush x:Key="G.RowSelected" Color="#E1F3EA" />
+      <SolidColorBrush x:Key="G.Border" Color="#E1E5E8" />
+      <SolidColorBrush x:Key="G.BorderStrong" Color="#CBD2D8" />
+      <SolidColorBrush x:Key="G.Text" Color="#13181B" />
+      <SolidColorBrush x:Key="G.TextSecondary" Color="#3F4B52" />
+      <SolidColorBrush x:Key="G.TextMuted" Color="#5B6870" />
+      <SolidColorBrush x:Key="G.Accent" Color="#0E8A5C" />
+      <SolidColorBrush x:Key="G.AccentSoft" Color="#DDF2E8" />
+      <SolidColorBrush x:Key="G.OnAccent" Color="#FFFFFF" />
+      <SolidColorBrush x:Key="G.Warning" Color="#8F5200" />
+      <SolidColorBrush x:Key="G.WarningSoft" Color="#FBEED8" />
+      <SolidColorBrush x:Key="G.Danger" Color="#B4471A" />
+      <SolidColorBrush x:Key="G.DangerBorder" Color="#EBC4B0" />
+      <SolidColorBrush x:Key="G.JsonKey" Color="#1F5FAF" />
+      <SolidColorBrush x:Key="G.JsonString" Color="#7A4E00" />
+      <SolidColorBrush x:Key="G.JsonNumber" Color="#6B3FB8" />
+      <SolidColorBrush x:Key="G.JsonLiteral" Color="#B4471A" />
+      <SolidColorBrush x:Key="G.Track" Color="#DCE9E2" />
+    </ResourceDictionary>
+  </ResourceDictionary.ThemeDictionaries>
+
+  <FontFamily x:Key="G.Mono">Cascadia Mono, JetBrains Mono, SF Mono, Menlo, Consolas, DejaVu Sans Mono, monospace</FontFamily>
+  <CornerRadius x:Key="G.Radius">8</CornerRadius>
+  <CornerRadius x:Key="G.RadiusLarge">12</CornerRadius>
+</ResourceDictionary>

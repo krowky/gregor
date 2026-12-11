@@ -25,8 +25,11 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
     public JsonFileConnectionStore(ISecretProtector secrets, string? path = null)
     {
         _secrets = secrets;
-        _path = path ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Gregor", "connections.json");
+        // GREGOR_CONFIG_DIR lets tests, screenshots or a portable install use their own folder.
+        var dir = Environment.GetEnvironmentVariable("GREGOR_CONFIG_DIR") is { Length: > 0 } custom
+            ? custom
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Gregor");
+        _path = path ?? Path.Combine(dir, "connections.json");
     }
 
     public async Task<IReadOnlyList<ClusterConnection>> GetAllAsync(CancellationToken ct = default)

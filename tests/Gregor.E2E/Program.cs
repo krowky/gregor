@@ -20,7 +20,7 @@ var producer = sp.GetRequiredService<IMessageProducer>();
 var conn = new ClusterConnection { Name = "local", BootstrapServers = "localhost:9092", SchemaRegistryUrl = "http://localhost:8081" };
 await store.SaveAsync(conn);
 int pass = 0, fail = 0;
-void Check(string name, bool ok, string info = "") { if (ok) pass++; else fail++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name} {info}"); }
+void Check(string name, bool ok, string? info = "") { if (ok) pass++; else fail++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name} {info}"); }
 async Task<List<KafkaMessage>> Browse(BrowseRequest r, CancellationToken ct = default) { var l = new List<KafkaMessage>(); await foreach (var m in browser.BrowseAsync(r, ct)) l.Add(m); return l; }
 BrowseRequest Req(StartFrom s, int limit = 500, string? filter = null) => new() { ClusterId = conn.Id, Topic = "orders", StartFrom = s, Limit = limit, Filter = filter };
 

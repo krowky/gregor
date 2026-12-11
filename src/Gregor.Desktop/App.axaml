@@ -1,9 +1,37 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gregor.Desktop.ViewModels"
+             xmlns:views="using:Gregor.Desktop.Views"
+             xmlns:conv="using:Gregor.Desktop.Converters"
              x:Class="Gregor.Desktop.App"
              RequestedThemeVariant="Default">
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://Gregor.Desktop/Styles/Theme.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+      <conv:EnumEqualsConverter x:Key="EnumEquals" />
+    </ResourceDictionary>
+  </Application.Resources>
+
+  <Application.DataTemplates>
+    <DataTemplate DataType="vm:MessagesViewModel">
+      <views:MessagesView />
+    </DataTemplate>
+    <DataTemplate DataType="vm:ConsumerGroupsViewModel">
+      <views:ConsumerGroupsView />
+    </DataTemplate>
+  </Application.DataTemplates>
+
   <Application.Styles>
-    <FluentTheme />
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Dark" Accent="#3DDC97" RegionColor="#0E1113" />
+        <ColorPaletteResources x:Key="Light" Accent="#0E8A5C" RegionColor="#F6F7F8" />
+      </FluentTheme.Palettes>
+    </FluentTheme>
     <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+    <StyleInclude Source="avares://Gregor.Desktop/Styles/Controls.axaml" />
   </Application.Styles>
 </Application>

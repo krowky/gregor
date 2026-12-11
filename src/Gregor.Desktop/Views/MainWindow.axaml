@@ -4,100 +4,108 @@
         xmlns:core="using:Gregor.Core"
         x:Class="Gregor.Desktop.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="Gregor" Width="1400" Height="850">
+        Title="Gregor" Width="1440" Height="900" MinWidth="960" MinHeight="600">
 
   <DockPanel>
-
     <!-- Status bar -->
-    <Border DockPanel.Dock="Bottom" Padding="8,4" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
-      <TextBlock Text="{Binding Status}" />
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource G.Bar}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0" Padding="16,6">
+      <DockPanel>
+        <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="12" Text="Gregor 0.1 · read-only browsing, offsets never committed" />
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Ellipse Width="7" Height="7" Fill="{DynamicResource G.Accent}" IsVisible="{Binding IsConnected}" VerticalAlignment="Center" />
+          <Ellipse Width="7" Height="7" Fill="{DynamicResource G.Danger}" IsVisible="{Binding ConnectionFailed}" VerticalAlignment="Center" />
+          <TextBlock Classes="muted" FontSize="12" Text="{Binding ConnectionStatus}" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </DockPanel>
     </Border>
 
-    <Grid ColumnDefinitions="300,4,*">
+    <!-- Sidebar -->
+    <Border DockPanel.Dock="Left" Width="272" Background="{DynamicResource G.Panel}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="16">
+        <StackPanel DockPanel.Dock="Top" Spacing="16">
+          <!-- Brand -->
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="4,4,0,0">
+            <Viewbox Width="26" Height="26">
+              <Canvas Width="26" Height="26">
+                <Ellipse Canvas.Left="6" Canvas.Top="5" Width="14" Height="18" Stroke="{DynamicResource G.Accent}" StrokeThickness="2" />
+                <Path Data="M13 5 V23 M6 11 L2 8 M20 11 L24 8 M6 17 L2 19 M20 17 L24 19 M10 5 L8 2 M16 5 L18 2"
+                      Stroke="{DynamicResource G.Accent}" StrokeThickness="1.6" StrokeLineCap="Round" />
+              </Canvas>
+            </Viewbox>
+            <TextBlock Text="Gregor" FontSize="18" FontWeight="Bold" VerticalAlignment="Center" />
+          </StackPanel>
 
-      <!-- Left: connections + topics -->
-      <DockPanel Grid.Column="0" Margin="8">
-        <StackPanel DockPanel.Dock="Top" Spacing="6">
-          <TextBlock Text="Cluster" FontWeight="SemiBold" />
-          <ComboBox ItemsSource="{Binding Connections}" SelectedItem="{Binding SelectedConnection}" HorizontalAlignment="Stretch" />
+          <!-- Cluster switcher -->
+          <StackPanel Spacing="6">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Classes="ghost" Padding="8,0" MinHeight="28" Command="{Binding EditConnectionCommand}"
+                      ToolTip.Tip="Edit connection" AutomationProperties.Name="Edit connection" IsVisible="{Binding HasConnections}">
+                <PathIcon Width="14" Height="14" Data="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" />
+              </Button>
+              <TextBlock Classes="eyebrow" Text="CLUSTER" VerticalAlignment="Center" />
+            </DockPanel>
+            <ComboBox ItemsSource="{Binding Connections}" SelectedItem="{Binding SelectedConnection}" HorizontalAlignment="Stretch" MinHeight="48"
+                      IsVisible="{Binding HasConnections}" AutomationProperties.Name="Cluster">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="core:ClusterConnection">
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                    <TextBlock Classes="mono muted" FontSize="11" Text="{Binding BootstrapServers}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Content="+ Add connection" Command="{Binding AddConnectionCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          </StackPanel>
 
-          <Expander Header="Add connection">
-            <StackPanel Spacing="6">
-              <TextBox Watermark="Name" Text="{Binding NewName}" />
-              <TextBox Watermark="Bootstrap servers" Text="{Binding NewBootstrap}" />
-              <Button Content="Save" Command="{Binding AddConnectionCommand}" />
-            </StackPanel>
-          </Expander>
+          <!-- Navigation -->
+          <StackPanel Spacing="2">
+            <Button Classes="nav" Classes.active="{Binding IsMessagesPage}" Command="{Binding ShowMessagesCommand}">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Classes="muted" Text="{Binding TopicCount}" />
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <PathIcon Width="14" Height="14" Data="M2 4h12M2 8h12M2 12h8" />
+                  <TextBlock Text="Topics" />
+                </StackPanel>
+              </DockPanel>
+            </Button>
+            <Button Classes="nav" Classes.active="{Binding IsGroupsPage}" Command="{Binding ShowGroupsCommand}">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <PathIcon Width="14" Height="14" Data="M5 3.5a2.5 2.5 0 110 5 2.5 2.5 0 010-5zM11 3.5a2.5 2.5 0 110 5 2.5 2.5 0 010-5zM1 14c.5-2.5 2-3.5 4-3.5s3.5 1 4 3.5M8 14c.5-2.5 1.5-3.5 3-3.5s3 1 3.5 3.5" />
+                <TextBlock Text="Consumer groups" />
+              </StackPanel>
+            </Button>
+          </StackPanel>
 
-          <DockPanel>
-            <Button DockPanel.Dock="Right" Content="⟳" Command="{Binding LoadTopicsCommand}" Margin="4,0,0,0" ToolTip.Tip="Reload topics" />
-            <TextBox Watermark="Search topics…" Text="{Binding TopicSearch}" />
-          </DockPanel>
+          <!-- Topic search -->
+          <StackPanel Spacing="8">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Classes="ghost" Padding="8,0" MinHeight="28" Command="{Binding RefreshTopicsCommand}"
+                      ToolTip.Tip="Reload topics" AutomationProperties.Name="Reload topics">
+                <PathIcon Width="13" Height="13" Data="M17.65 6.35A7.95 7.95 0 0012 4a8 8 0 108 8h-2a6 6 0 11-1.76-4.24L13 11h7V4l-2.35 2.35z" />
+              </Button>
+              <TextBlock Classes="eyebrow" Text="TOPICS" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBox Watermark="Search topics" Text="{Binding TopicSearch}" AutomationProperties.Name="Search topics" />
+          </StackPanel>
         </StackPanel>
 
-        <ListBox ItemsSource="{Binding Topics}" SelectedItem="{Binding SelectedTopic}" Margin="0,6,0,0">
+        <ListBox Classes="plain" Margin="0,8,0,0" ItemsSource="{Binding Topics}" SelectedItem="{Binding SelectedTopic}" AutomationProperties.Name="Topics">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="core:TopicInfo">
-              <StackPanel>
-                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                <TextBlock FontSize="11" Opacity="0.6">
-                  <Run Text="{Binding PartitionCount}" /><Run Text=" partitions · " /><Run Text="{Binding MessageCount}" /><Run Text=" msgs" />
+              <StackPanel Spacing="3">
+                <TextBlock Classes="mono" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Classes="muted" FontSize="11">
+                  <Run Text="{Binding PartitionCount}" /><Run Text=" partitions · " /><Run Text="{Binding MessageCount, StringFormat='{}{0:N0}'}" /><Run Text=" msgs" />
                 </TextBlock>
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
       </DockPanel>
+    </Border>
 
-      <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
-
-      <!-- Right: browser -->
-      <Grid Grid.Column="2" RowDefinitions="Auto,*,4,250" Margin="8">
-
-        <!-- Toolbar -->
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
-          <ComboBox ItemsSource="{Binding StartModes}" SelectedItem="{Binding StartFrom}" Width="130" />
-          <NumericUpDown Value="{Binding Limit}" Minimum="1" Maximum="100000" Increment="100" Width="140" FormatString="0" />
-          <TextBox Watermark="JS filter, e.g. value.status === 'FAILED'" Text="{Binding Filter}" Width="420" />
-          <Button Content="Browse" Command="{Binding BrowseCommand}" Classes="accent" />
-          <Button Content="Stop" Command="{Binding StopCommand}" />
-        </StackPanel>
-
-        <!-- Messages -->
-        <DataGrid Grid.Row="1" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}"
-                  IsReadOnly="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
-          <DataGrid.Columns>
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Partition" Binding="{Binding Partition}" Width="95" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Offset" Binding="{Binding Offset}" Width="100" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Timestamp (UTC)" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss.fff'}" Width="215" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Key" Binding="{Binding Key.Preview}" Width="200" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Value" Binding="{Binding Value.Preview}" Width="*" />
-          </DataGrid.Columns>
-        </DataGrid>
-
-        <GridSplitter Grid.Row="2" ResizeDirection="Rows" />
-
-        <!-- Detail -->
-        <TabControl Grid.Row="3">
-          <TabItem Header="Value">
-            <TextBox IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
-                     Text="{Binding SelectedMessage.Value.Display, FallbackValue=''}" />
-          </TabItem>
-          <TabItem Header="Key">
-            <TextBox IsReadOnly="True" AcceptsReturn="True" FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
-                     Text="{Binding SelectedMessage.Key.Display, FallbackValue=''}" />
-          </TabItem>
-          <TabItem Header="Headers">
-            <ItemsControl ItemsSource="{Binding SelectedMessage.Headers}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{ReflectionBinding}" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" />
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </TabItem>
-        </TabControl>
-      </Grid>
-    </Grid>
+    <!-- Page -->
+    <ContentControl Content="{Binding CurrentPage}" />
   </DockPanel>
 </Window>

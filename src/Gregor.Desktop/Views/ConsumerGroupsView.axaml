@@ -1,0 +1,144 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gregor.Desktop.ViewModels"
+             xmlns:core="using:Gregor.Core"
+             x:Class="Gregor.Desktop.Views.ConsumerGroupsView"
+             x:DataType="vm:ConsumerGroupsViewModel">
+
+  <DockPanel>
+    <!-- Header -->
+    <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,0,0,1" Padding="24,14">
+      <DockPanel>
+        <Button DockPanel.Dock="Right" Content="Refresh" Command="{Binding LoadCommand}" />
+        <StackPanel Orientation="Horizontal" Spacing="10">
+          <TextBlock Classes="h1" Text="Consumer groups" VerticalAlignment="Center" />
+          <Border Classes="chip" VerticalAlignment="Center"><TextBlock Text="{Binding Status}" /></Border>
+          <ProgressBar IsIndeterminate="True" Width="80" IsVisible="{Binding IsLoading}" VerticalAlignment="Center" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- Group list -->
+    <Border DockPanel.Dock="Left" Width="320" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,0,1,0" Padding="12,16">
+      <DockPanel>
+        <TextBox DockPanel.Dock="Top" Margin="2,0,2,10" Watermark="Search groups" Text="{Binding Search}" AutomationProperties.Name="Search groups" />
+        <ListBox Classes="plain" ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" AutomationProperties.Name="Consumer groups">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:GroupListItem">
+              <DockPanel>
+                <Panel DockPanel.Dock="Right" VerticalAlignment="Center">
+                  <TextBlock Classes="mono" FontWeight="Medium" Text="{Binding LagText}" Foreground="{DynamicResource G.Warning}" IsVisible="{Binding IsLagging}" />
+                  <TextBlock Classes="mono muted" Text="{Binding LagText}" IsVisible="{Binding !IsLagging}" />
+                </Panel>
+                <StackPanel Spacing="3">
+                  <TextBlock Classes="mono" Text="{Binding GroupId}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Classes="muted" FontSize="11" Text="{Binding StateText}" />
+                </StackPanel>
+              </DockPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+    </Border>
+
+    <!-- Detail -->
+    <Panel>
+      <TextBlock Classes="muted" IsVisible="{Binding !HasSelection}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                 Text="No consumer groups on this cluster yet." />
+      <ScrollViewer IsVisible="{Binding HasSelection}">
+        <StackPanel Margin="24,20" Spacing="20">
+          <DockPanel>
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <TextBlock Classes="mono" FontSize="18" FontWeight="Medium" Text="{Binding SelectedGroup.GroupId, FallbackValue=''}" VerticalAlignment="Center" />
+              <Border Classes="chip warning" IsVisible="{Binding IsLagging}" VerticalAlignment="Center"><TextBlock Text="{Binding StatusChip}" /></Border>
+              <Border Classes="chip accent" IsVisible="{Binding !IsLagging}" VerticalAlignment="Center"><TextBlock Text="{Binding StatusChip}" /></Border>
+            </StackPanel>
+          </DockPanel>
+
+          <!-- Stats -->
+          <UniformGrid Columns="4">
+            <Border Classes="card" Padding="16,14" Margin="0,0,12,0">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="eyebrow" Text="TOTAL LAG" />
+                <TextBlock Classes="mono" FontSize="24" FontWeight="Medium" Text="{Binding TotalLagText}" Foreground="{DynamicResource G.Warning}" />
+                <TextBlock Classes="muted" FontSize="12" Text="messages behind" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card" Padding="16,14" Margin="0,0,12,0">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="eyebrow" Text="STATE" />
+                <TextBlock Classes="mono" FontSize="24" FontWeight="Medium" Text="{Binding StateText}" />
+                <TextBlock Classes="muted" FontSize="12" Text="{Binding MembersText}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card" Padding="16,14" Margin="0,0,12,0">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="eyebrow" Text="PARTITIONS" />
+                <TextBlock Classes="mono" FontSize="24" FontWeight="Medium" Text="{Binding PartitionsText}" />
+                <TextBlock Classes="muted" FontSize="12" Text="{Binding TopicsText}" />
+              </StackPanel>
+            </Border>
+            <Border Classes="card" Padding="16,14">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="eyebrow" Text="CONSUMED" />
+                <TextBlock Classes="mono" FontSize="24" FontWeight="Medium" Text="{Binding ConsumedText}" />
+                <TextBlock Classes="muted" FontSize="12" Text="{Binding ConsumedSubText}" />
+              </StackPanel>
+            </Border>
+          </UniformGrid>
+
+          <!-- Per topic -->
+          <ItemsControl ItemsSource="{Binding Sections}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:TopicLagSection">
+                <StackPanel Spacing="8" Margin="0,0,0,20">
+                  <DockPanel>
+                    <Button DockPanel.Dock="Right" Classes="primary" Content="Browse unconsumed" Command="{Binding BrowseUnconsumedCommand}"
+                            IsEnabled="{Binding IsLagging}" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                      <TextBlock Classes="eyebrow" Text="LAG BY PARTITION ·" VerticalAlignment="Center" />
+                      <TextBlock Classes="mono" Text="{Binding Topic}" FontWeight="Medium" VerticalAlignment="Center" />
+                      <TextBlock Classes="mono" Text="{Binding LagText}" Foreground="{DynamicResource G.Warning}" VerticalAlignment="Center" IsVisible="{Binding IsLagging}" />
+                    </StackPanel>
+                  </DockPanel>
+                  <Border Classes="card">
+                    <StackPanel>
+                      <Grid ColumnDefinitions="90,120,140,*,100" Margin="12,0">
+                        <TextBlock Grid.Column="0" Classes="eyebrow" Text="PARTITION" Margin="0,10" />
+                        <TextBlock Grid.Column="1" Classes="eyebrow" Text="COMMITTED" HorizontalAlignment="Right" Margin="0,10" />
+                        <TextBlock Grid.Column="2" Classes="eyebrow" Text="HIGH WATERMARK" HorizontalAlignment="Right" Margin="0,10" />
+                        <TextBlock Grid.Column="3" Classes="eyebrow" Text="PROGRESS" Margin="24,10,0,10" />
+                        <TextBlock Grid.Column="4" Classes="eyebrow" Text="LAG" HorizontalAlignment="Right" Margin="0,10" />
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding Partitions}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="core:ConsumerGroupLag">
+                            <Border BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0">
+                              <Grid ColumnDefinitions="90,120,140,*,100" Margin="12,0" MinHeight="42">
+                                <TextBlock Grid.Column="0" Classes="mono" Text="{Binding Partition}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Classes="mono" Text="{Binding CommittedOffset, StringFormat='{}{0:N0}'}" HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding HasCommit}" />
+                                <TextBlock Grid.Column="1" Classes="mono muted" Text="none" HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding !HasCommit}" />
+                                <TextBlock Grid.Column="2" Classes="mono secondary" Text="{Binding HighOffset, StringFormat='{}{0:N0}'}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                                <ProgressBar Grid.Column="3" Classes="lag" Margin="24,0,24,0" Minimum="0" Maximum="1" Value="{Binding Progress}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="4" Classes="mono" FontWeight="Medium" Text="{Binding Lag, StringFormat='{}{0:N0}'}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource G.Warning}" IsVisible="{Binding HasLag}" />
+                                <TextBlock Grid.Column="4" Classes="mono muted" Text="0" HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding !HasLag}" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                     Text="Lag = high watermark − committed offset. A partition with no commit counts all its retained messages as lag (as with auto.offset.reset = earliest)." />
+        </StackPanel>
+      </ScrollViewer>
+    </Panel>
+  </DockPanel>
+</UserControl>

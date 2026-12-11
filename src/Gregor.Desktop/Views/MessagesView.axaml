@@ -1,0 +1,151 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Gregor.Desktop.ViewModels"
+             xmlns:core="using:Gregor.Core"
+             xmlns:controls="using:Gregor.Desktop.Controls"
+             x:Class="Gregor.Desktop.Views.MessagesView"
+             x:DataType="vm:MessagesViewModel">
+
+  <Panel>
+    <!-- Empty state -->
+    <StackPanel IsVisible="{Binding !HasTopic}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8" MaxWidth="360">
+      <TextBlock Text="Pick a topic" FontSize="18" FontWeight="SemiBold" HorizontalAlignment="Center" />
+      <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
+                 Text="Choose a topic on the left to see its newest messages. Gregor only reads: it never commits offsets or joins your consumer groups." />
+    </StackPanel>
+
+    <DockPanel IsVisible="{Binding HasTopic}">
+      <!-- Header -->
+      <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,0,0,1" Padding="24,14">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+            <Button Content="Produce message" Command="{Binding ProduceCommand}" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <TextBlock Classes="mono h1" FontWeight="Medium" Text="{Binding TopicTitle}" VerticalAlignment="Center" />
+            <Border Classes="chip" VerticalAlignment="Center"><TextBlock Text="{Binding PartitionsChip}" /></Border>
+            <Border Classes="chip" VerticalAlignment="Center"><TextBlock Text="{Binding MessagesChip}" /></Border>
+            <Border Classes="chip" VerticalAlignment="Center"><TextBlock Text="{Binding ReplicationChip}" /></Border>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+
+      <!-- Query bar -->
+      <Border DockPanel.Dock="Top" Background="{DynamicResource G.Bar}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,0,0,1" Padding="24,12">
+        <StackPanel Spacing="6">
+          <WrapPanel ItemSpacing="10" LineSpacing="10">
+            <Border Classes="segmented" AutomationProperties.Name="Start from">
+              <StackPanel Orientation="Horizontal" Spacing="2">
+                <ToggleButton Content="Newest" IsChecked="{Binding StartFrom, Converter={StaticResource EnumEquals}, ConverterParameter=Newest}" />
+                <ToggleButton Content="Oldest" IsChecked="{Binding StartFrom, Converter={StaticResource EnumEquals}, ConverterParameter=Oldest}" />
+                <ToggleButton Content="Offset" IsChecked="{Binding StartFrom, Converter={StaticResource EnumEquals}, ConverterParameter=Offset}" />
+                <ToggleButton Content="Time" IsChecked="{Binding StartFrom, Converter={StaticResource EnumEquals}, ConverterParameter=Timestamp}" />
+              </StackPanel>
+            </Border>
+            <TextBox Classes="mono" Width="110" Watermark="Offset" Text="{Binding OffsetText}" IsVisible="{Binding IsOffsetMode}" AutomationProperties.Name="Start offset" />
+            <TextBox Classes="mono" Width="170" Watermark="yyyy-MM-dd HH:mm" Text="{Binding TimeText}" IsVisible="{Binding IsTimeMode}" AutomationProperties.Name="Start time (UTC)"
+                     ToolTip.Tip="UTC" />
+            <ComboBox ItemsSource="{Binding PartitionOptions}" SelectedIndex="{Binding SelectedPartitionIndex}" MinWidth="150" AutomationProperties.Name="Partition" />
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <TextBlock Classes="muted" Text="Limit" VerticalAlignment="Center" />
+              <NumericUpDown Classes="mono" Value="{Binding Limit}" Minimum="1" Maximum="100000" Increment="100" FormatString="0" Width="130" AutomationProperties.Name="Limit" />
+            </StackPanel>
+          </WrapPanel>
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" Margin="10,0,0,0">
+              <Button Classes="primary" Content="Browse" Command="{Binding BrowseCommand}" HotKey="Ctrl+Enter" ToolTip.Tip="Ctrl+Enter" />
+              <Button Content="Stop" Command="{Binding StopCommand}" />
+            </StackPanel>
+            <Grid ColumnDefinitions="Auto,*">
+              <Border Grid.Column="0" Background="{DynamicResource G.AccentSoft}" CornerRadius="4" Padding="5,2" Margin="10,0,0,0"
+                      VerticalAlignment="Center" ZIndex="1" IsHitTestVisible="False">
+                <TextBlock Classes="mono" Text="JS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource G.Accent}" />
+              </Border>
+              <TextBox Grid.Column="0" Grid.ColumnSpan="2" Classes="mono" Classes.invalid="{Binding HasFilterError}" Padding="42,0,10,0"
+                       Watermark="Filter, e.g. value.status === 'FAILED' &amp;&amp; headers.source === 'shop'"
+                       Text="{Binding Filter}" AutomationProperties.Name="JavaScript filter" />
+            </Grid>
+          </DockPanel>
+          <TextBlock Classes="error" Text="{Binding FilterError}" IsVisible="{Binding HasFilterError}" Margin="2,0,0,0" />
+        </StackPanel>
+      </Border>
+
+      <!-- Inspector -->
+      <Border DockPanel.Dock="Right" Width="400" Background="{DynamicResource G.Panel}" BorderBrush="{DynamicResource G.Border}" BorderThickness="1,0,0,0" Padding="20,16">
+        <Panel>
+          <TextBlock Classes="muted" IsVisible="{Binding !HasSelection}" Text="Select a message to see its value, key and headers." TextWrapping="Wrap" />
+          <DockPanel IsVisible="{Binding HasSelection}">
+            <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,10">
+              <TextBlock Classes="eyebrow" Text="SELECTED MESSAGE" />
+              <TextBlock Classes="mono" FontSize="14" Text="{Binding SelectedMessage.Key.Preview, FallbackValue=''}" TextTrimming="CharacterEllipsis" />
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Classes="mono muted" FontSize="11" Text="{Binding SelectedMeta}" VerticalAlignment="Center" />
+                <Border Classes="chip accent"><TextBlock Text="{Binding SelectedFormatChip}" FontSize="11" /></Border>
+              </StackPanel>
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="8" Margin="0,12,0,0">
+              <Button Content="Copy JSON" Command="{Binding CopyValueCommand}" Width="174" HorizontalContentAlignment="Center" />
+              <Button Classes="outline-accent" Content="Re-send…" Command="{Binding ResendCommand}" Width="174" HorizontalContentAlignment="Center" />
+            </StackPanel>
+            <TabControl Padding="0,10,0,0">
+              <TabItem Header="Value">
+                <Border Classes="well" Padding="14">
+                  <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                    <controls:JsonView Classes="mono" FontSize="12" LineHeight="20" Source="{Binding SelectedMessage.Value.Display, FallbackValue=''}" />
+                  </ScrollViewer>
+                </Border>
+              </TabItem>
+              <TabItem Header="Key">
+                <Border Classes="well" Padding="14">
+                  <ScrollViewer HorizontalScrollBarVisibility="Auto">
+                    <controls:JsonView Classes="mono" FontSize="12" LineHeight="20" Source="{Binding SelectedMessage.Key.Display, FallbackValue=''}" />
+                  </ScrollViewer>
+                </Border>
+              </TabItem>
+              <TabItem Header="{Binding HeadersTabTitle}">
+                <ItemsControl ItemsSource="{Binding SelectedHeaderLines}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <Border Classes="well" Padding="10,8" Margin="0,0,0,6">
+                        <SelectableTextBlock Classes="mono" FontSize="12" Text="{Binding}" TextWrapping="Wrap" />
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </TabItem>
+            </TabControl>
+          </DockPanel>
+        </Panel>
+      </Border>
+
+      <!-- Results -->
+      <DockPanel>
+        <Border DockPanel.Dock="Top" Padding="24,10" IsVisible="{Binding UnconsumedBanner, Converter={x:Static ObjectConverters.IsNotNull}}"
+                Background="{DynamicResource G.WarningSoft}">
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Classes="ghost" Content="Show all messages" Command="{Binding ClearUnconsumedCommand}" MinHeight="28" />
+            <TextBlock Text="{Binding UnconsumedBanner}" Foreground="{DynamicResource G.Warning}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+          </DockPanel>
+        </Border>
+        <DockPanel DockPanel.Dock="Top" Margin="24,10">
+          <ProgressBar DockPanel.Dock="Right" IsIndeterminate="True" Width="80" IsVisible="{Binding IsBrowsing}" VerticalAlignment="Center" />
+          <TextBlock Classes="muted" FontSize="12" Text="{Binding Summary}" VerticalAlignment="Center" />
+        </DockPanel>
+        <TextBlock DockPanel.Dock="Top" Classes="error" Margin="24,0,24,8" Text="{Binding Error}" TextWrapping="Wrap"
+                   IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Button DockPanel.Dock="Bottom" Content="Load older" Command="{Binding LoadOlderCommand}" Margin="24,8,24,12" HorizontalAlignment="Left"
+                IsVisible="{Binding CanLoadOlder}" />
+        <DataGrid Margin="12,0" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}" IsReadOnly="True"
+                  CanUserSortColumns="True" CanUserResizeColumns="True" AutomationProperties.Name="Messages">
+          <DataGrid.Columns>
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Part" Binding="{Binding Partition}" Width="84" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Offset" Binding="{Binding Offset}" Width="92" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Time (UTC)" Binding="{Binding Timestamp, StringFormat='{}{0:MM-dd HH:mm:ss.fff}'}" Width="170" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Key" Binding="{Binding Key.Preview}" Width="140" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Value" Binding="{Binding Value.Preview}" Width="*" />
+          </DataGrid.Columns>
+        </DataGrid>
+      </DockPanel>
+    </DockPanel>
+  </Panel>
+</UserControl>

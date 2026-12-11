@@ -2,177 +2,179 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Gregor.Core;
+using Gregor.Desktop.Services;
 
 namespace Gregor.Desktop.ViewModels;
 
 /// <summary>
-/// Thin: only calls Core services and maps results to bindable state.
-/// Anything a web client would also need belongs in Gregor.Core, not here.
+/// The shell: cluster switcher, navigation, topic list, status bar. Pages (Messages, Consumer groups)
+/// are their own ViewModels. Thin by design — all Kafka logic lives in Gregor.Core.
 /// </summary>
-public partial class MainWindowViewModel(
-    IClusterConnectionStore connections,
-    IClusterService clusters,
-    IMessageBrowser browser) : ObservableObject
+public partial class MainWindowViewModel : ObservableObject
 {
-    private CancellationTokenSource? _browseCts;
+    private readonly IClusterConnectionStore _connections;
+    private readonly IClusterService _clusters;
+    private readonly IDialogService _dialogs;
+    private List<TopicInfo> _allTopics = [];
+    private bool _suppressTopicOpen;
+
+    public MainWindowViewModel(
+        IClusterConnectionStore connections, IClusterService clusters, IDialogService dialogs,
+        MessagesViewModel messages, ConsumerGroupsViewModel groups)
+    {
+        _connections = connections;
+        _clusters = clusters;
+        _dialogs = dialogs;
+        Messages = messages;
+        Groups = groups;
+        Groups.BrowseUnconsumedRequested += OnBrowseUnconsumedRequested;
+        _currentPage = messages;
+    }
+
+    public MessagesViewModel Messages { get; }
+    public ConsumerGroupsViewModel Groups { get; }
 
     public ObservableCollection<ClusterConnection> Connections { get; } = [];
     public ObservableCollection<TopicInfo> Topics { get; } = [];
-    public ObservableCollection<KafkaMessage> Messages { get; } = [];
-    public IReadOnlyList<StartFrom> StartModes { get; } = Enum.GetValues<StartFrom>();
 
     [ObservableProperty] private ClusterConnection? _selectedConnection;
     [ObservableProperty] private TopicInfo? _selectedTopic;
-    [ObservableProperty] private KafkaMessage? _selectedMessage;
     [ObservableProperty] private string _topicSearch = "";
-    [ObservableProperty] private StartFrom _startFrom = StartFrom.Newest;
-    [ObservableProperty] private decimal? _limit = 500;
-    [ObservableProperty] private string? _filter;
-    [ObservableProperty] private string _status = "Ready";
+    [ObservableProperty] private int _topicCount;
 
     [ObservableProperty]
-    [NotifyCanExecuteChangedFor(nameof(BrowseCommand))]
-    [NotifyCanExecuteChangedFor(nameof(StopCommand))]
-    private bool _isBrowsing;
+    [NotifyPropertyChangedFor(nameof(IsMessagesPage), nameof(IsGroupsPage))]
+    private ObservableObject _currentPage;
 
-    // New-connection form
-    [ObservableProperty] private string _newName = "local";
-    [ObservableProperty] private string _newBootstrap = "localhost:9092";
+    public bool IsMessagesPage => CurrentPage == Messages;
+    public bool IsGroupsPage => CurrentPage == Groups;
+    public bool HasConnections => Connections.Count > 0;
 
-    private List<TopicInfo> _allTopics = [];
-    private bool _suppressAutoBrowse;
+    // Status bar
+    [ObservableProperty] private string _connectionStatus = "Not connected";
+    [ObservableProperty] private bool _isConnected;
+    [ObservableProperty] private bool _connectionFailed;
 
     public async Task InitializeAsync()
     {
-        foreach (var c in await connections.GetAllAsync()) Connections.Add(c);
+        foreach (var c in await _connections.GetAllAsync()) Connections.Add(c);
+        OnPropertyChanged(nameof(HasConnections));
         SelectedConnection = Connections.FirstOrDefault();
     }
 
-    [RelayCommand]
-    private async Task AddConnectionAsync()
+    partial void OnSelectedConnectionChanged(ClusterConnection? value)
     {
-        if (string.IsNullOrWhiteSpace(NewName) || string.IsNullOrWhiteSpace(NewBootstrap)) return;
-        var conn = new ClusterConnection { Name = NewName.Trim(), BootstrapServers = NewBootstrap.Trim() };
-        await connections.SaveAsync(conn);
-        Connections.Add(conn);
-        SelectedConnection = conn;
+        Messages.SetConnection(value);
+        Groups.SetConnection(value);
+        _ = ConnectAsync();
     }
-
-    partial void OnSelectedConnectionChanged(ClusterConnection? value) => _ = LoadTopicsAsync();
 
     partial void OnTopicSearchChanged(string value) => ApplyTopicSearch();
 
     partial void OnSelectedTopicChanged(TopicInfo? value)
     {
-        BrowseCommand.NotifyCanExecuteChanged();
-        if (value is not null && !_suppressAutoBrowse) _ = BrowseAsync();
+        if (value is null || _suppressTopicOpen) return;
+        CurrentPage = Messages;
+        _ = Messages.OpenTopicAsync(value);
     }
 
     [RelayCommand]
-    private async Task LoadTopicsAsync()
+    private void ShowMessages() => CurrentPage = Messages;
+
+    [RelayCommand]
+    private async Task ShowGroupsAsync()
+    {
+        CurrentPage = Groups;
+        await Groups.LoadAsync();
+    }
+
+    [RelayCommand]
+    private async Task AddConnectionAsync()
+    {
+        var created = await _dialogs.EditConnectionAsync(null);
+        if (created is null) return;
+        await _connections.SaveAsync(created);
+        Connections.Add(created);
+        OnPropertyChanged(nameof(HasConnections));
+        SelectedConnection = created;
+    }
+
+    [RelayCommand]
+    private async Task EditConnectionAsync()
+    {
+        if (SelectedConnection is not { } current) return;
+        var edited = await _dialogs.EditConnectionAsync(current);
+        if (edited is null) return;
+        await _connections.SaveAsync(edited);
+        var index = Connections.IndexOf(current);
+        Connections[index] = edited;
+        SelectedConnection = edited;
+    }
+
+    [RelayCommand]
+    private async Task RefreshTopicsAsync() => await LoadTopicsAsync();
+
+    private async Task ConnectAsync()
     {
         Topics.Clear();
         _allTopics = [];
-        if (SelectedConnection is null) return;
+        TopicCount = 0;
+        if (SelectedConnection is not { } conn)
+        {
+            ConnectionStatus = "Not connected";
+            IsConnected = false;
+            return;
+        }
 
+        ConnectionStatus = $"Connecting to {conn.BootstrapServers}…";
+        IsConnected = false;
+        ConnectionFailed = false;
         try
         {
-            Status = $"Loading topics from {SelectedConnection.Name}…";
-            _allTopics = (await clusters.GetTopicsAsync(SelectedConnection.Id)).ToList();
-            ApplyTopicSearch();
-            Status = $"{_allTopics.Count} topics";
+            var brokers = await _clusters.TestConnectionAsync(conn);
+            ConnectionStatus = $"Connected · {brokers} broker{(brokers == 1 ? "" : "s")}";
+            IsConnected = true;
+            await LoadTopicsAsync();
         }
         catch (Exception ex)
         {
-            Status = $"Error: {ex.Message}";
+            ConnectionStatus = $"Can't reach {conn.BootstrapServers}: {ex.Message}";
+            ConnectionFailed = true;
         }
+    }
+
+    private async Task LoadTopicsAsync()
+    {
+        if (SelectedConnection is not { } conn) return;
+        _allTopics = (await _clusters.GetTopicsAsync(conn.Id)).ToList();
+        TopicCount = _allTopics.Count;
+        ApplyTopicSearch();
     }
 
     private void ApplyTopicSearch()
     {
-        // Clearing the list makes the ListBox null the selection; restore it without re-browsing.
-        var selected = SelectedTopic;
-        _suppressAutoBrowse = true;
+        // Clearing the list makes the ListBox null the selection; restore it without reopening the topic.
+        var selected = SelectedTopic?.Name;
+        _suppressTopicOpen = true;
         try
         {
             Topics.Clear();
             foreach (var t in _allTopics.Where(t => t.Name.Contains(TopicSearch, StringComparison.OrdinalIgnoreCase)))
                 Topics.Add(t);
-            if (selected is not null && Topics.Contains(selected)) SelectedTopic = selected;
+            SelectedTopic = Topics.FirstOrDefault(t => t.Name == selected);
         }
-        finally { _suppressAutoBrowse = false; }
+        finally { _suppressTopicOpen = false; }
     }
 
-    private bool CanBrowse() => SelectedConnection is not null && SelectedTopic is not null && !IsBrowsing;
-
-    [RelayCommand(CanExecute = nameof(CanBrowse))]
-    private async Task BrowseAsync()
+    private async void OnBrowseUnconsumedRequested(string groupId, string topic, IReadOnlyDictionary<int, long> startOffsets)
     {
-        if (SelectedConnection is null || SelectedTopic is null) return;
-
-        _browseCts?.Cancel();
-        var cts = _browseCts = new CancellationTokenSource();
-        var ct = cts.Token;
-
-        Messages.Clear();
-        IsBrowsing = true;
-        Status = $"Reading {SelectedTopic.Name}…";
-
-        var request = new BrowseRequest
-        {
-            ClusterId = SelectedConnection.Id,
-            Topic = SelectedTopic.Name,
-            StartFrom = StartFrom,
-            Limit = (int)(Limit ?? 500),
-            Filter = Filter,
-        };
-
-        try
-        {
-            // Continuations resume on the UI thread (Avalonia's SynchronizationContext), so adding is safe.
-            // TODO: for very large reads, buffer and add in batches to reduce layout passes.
-            await foreach (var msg in browser.BrowseAsync(request, ct))
-            {
-                if (ct.IsCancellationRequested) break;
-                Messages.Add(msg);
-            }
-            ct.ThrowIfCancellationRequested();
-
-            if (StartFrom == StartFrom.Newest)
-                SortNewestFirst();
-
-            Status = $"{Messages.Count} messages";
-        }
-        catch (OperationCanceledException)
-        {
-            if (cts == _browseCts) Status = $"Stopped — {Messages.Count} messages";
-        }
-        catch (Exception ex)
-        {
-            if (cts == _browseCts) Status = $"Error: {ex.Message}";
-        }
-        finally
-        {
-            // A newer browse may have started (e.g. user clicked another topic); only the latest owns the state.
-            if (cts == _browseCts)
-            {
-                IsBrowsing = false;
-                _browseCts = null;
-            }
-            cts.Dispose();
-        }
-    }
-
-    private bool CanStop() => IsBrowsing;
-
-    [RelayCommand(CanExecute = nameof(CanStop))]
-    private void Stop() => _browseCts?.Cancel();
-
-    private void SortNewestFirst()
-    {
-        // Kafka only orders within a partition; for a cross-partition view, merge by timestamp.
-        var sorted = Messages.OrderByDescending(m => m.Timestamp).ThenByDescending(m => m.Offset).ToList();
-        Messages.Clear();
-        foreach (var m in sorted) Messages.Add(m);
+        TopicSearch = "";
+        var info = _allTopics.FirstOrDefault(t => t.Name == topic);
+        if (info is null) return;
+        _suppressTopicOpen = true;
+        try { SelectedTopic = Topics.FirstOrDefault(t => t.Name == topic); }
+        finally { _suppressTopicOpen = false; }
+        CurrentPage = Messages;
+        await Messages.OpenUnconsumedAsync(info, groupId, startOffsets);
     }
 }

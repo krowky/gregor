@@ -34,6 +34,7 @@ public sealed record ConsumerGroupInfo(string GroupId, string State, bool IsSimp
 public sealed record ConsumerGroupLag(string GroupId, string Topic, int Partition, long CommittedOffset, long LowOffset, long HighOffset)
 {
     public bool HasCommit => CommittedOffset >= 0;
+    public bool HasLag => Lag > 0;
     /// <summary>Messages not yet consumed. Without a commit, everything still retained counts (assumes auto.offset.reset=earliest).</summary>
     public long Lag => HasCommit ? Math.Max(0, HighOffset - CommittedOffset) : HighOffset - LowOffset;
     /// <summary>Where this group would continue reading.</summary>
@@ -75,12 +76,25 @@ public sealed record BrowseRequest
     /// "the newest messages before these offsets" (Load older). Partitions not in the map read to the high watermark.
     /// </summary>
     public IReadOnlyDictionary<int, long>? EndBefore { get; init; }
+
+    /// <summary>Called once reading finishes, with what was scanned (for paging and "N scanned" in the UI).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Action<BrowseStats>? OnCompleted { get; init; }
     /// <summary>Max messages returned (after filtering).</summary>
     public int Limit { get; init; } = 500;
     /// <summary>JavaScript boolean expression, e.g. <c>value.status === 'FAILED' &amp;&amp; key.startsWith('order-')</c>.</summary>
     public string? Filter { get; init; }
     /// <summary>Stop reading after scanning this many messages, even if the limit is not reached.</summary>
     public int MaxScanned { get; init; } = 100_000;
+}
+
+/// <param name="Ranges">Per partition: first offset scanned (inclusive) and the end bound (exclusive).</param>
+public sealed record BrowseStats(int Scanned, int Matched, IReadOnlyDictionary<int, (long Start, long End)> Ranges)
+{
+    /// <summary>EndBefore for the next "Load older" page: everything below what was scanned. Empty/skipped partitions → 0.</summary>
+    public IReadOnlyDictionary<int, long> OlderPageBounds(IEnumerable<int> allPartitions)
+        => allPartitions.ToDictionary(p => p, p => Ranges.TryGetValue(p, out var r) ? r.Start : 0L);
+
+    public bool HasOlder => Ranges.Values.Any(r => r.Start > 0);
 }
 
 public enum PayloadFormat { Empty, Json, Text, Binary, Avro, JsonSchema, Protobuf, SchemaRegistry }

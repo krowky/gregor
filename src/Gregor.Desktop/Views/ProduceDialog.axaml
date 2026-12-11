@@ -1,0 +1,79 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gregor.Desktop.ViewModels"
+        x:Class="Gregor.Desktop.Views.ProduceDialog"
+        x:DataType="vm:ProduceViewModel"
+        Title="{Binding Title}" Width="640" Height="680" MinHeight="520"
+        WindowStartupLocation="CenterOwner">
+
+  <DockPanel>
+    <!-- Footer: edit step -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource G.Bar}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0" Padding="24,14">
+      <Panel>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" IsVisible="{Binding IsEditing}">
+          <Button Content="Cancel" Command="{Binding CancelCommand}" IsCancel="True" />
+          <Button Classes="primary" Content="Review…" Command="{Binding ReviewCommand}" />
+        </StackPanel>
+        <DockPanel IsVisible="{Binding IsReviewing}">
+          <Button DockPanel.Dock="Left" Content="← Back" Command="{Binding BackCommand}" />
+          <Button Classes="primary" HorizontalAlignment="Right" Command="{Binding SendCommand}" IsEnabled="{Binding !IsSending}">
+            <TextBlock><Run Text="Send to " /><Run Text="{Binding Topic}" /><Run Text=" on " /><Run Text="{Binding ClusterName}" /></TextBlock>
+          </Button>
+        </DockPanel>
+      </Panel>
+    </Border>
+
+    <!-- Header -->
+    <StackPanel DockPanel.Dock="Top" Margin="24,20,24,0" Spacing="6">
+      <TextBlock Classes="h1" Text="{Binding Title}" />
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Ellipse Width="8" Height="8" Fill="{DynamicResource G.Accent}" VerticalAlignment="Center" />
+        <TextBlock Classes="secondary" VerticalAlignment="Center">
+          <Run Text="{Binding ClusterName}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{Binding ClusterAddress}" FontFamily="{StaticResource G.Mono}" />
+        </TextBlock>
+      </StackPanel>
+    </StackPanel>
+
+    <Panel Margin="24,16,24,16">
+      <!-- Edit step -->
+      <DockPanel IsVisible="{Binding IsEditing}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,16,140" RowDefinitions="Auto,Auto" Margin="0,0,0,14">
+          <TextBlock Grid.Column="0" Classes="eyebrow" Text="TOPIC" Margin="0,0,0,6" />
+          <TextBox Grid.Row="1" Grid.Column="0" Classes="mono" Text="{Binding Topic}" AutomationProperties.Name="Topic" />
+          <TextBlock Grid.Column="2" Classes="eyebrow" Text="PARTITION" Margin="0,0,0,6" />
+          <TextBox Grid.Row="1" Grid.Column="2" Classes="mono" Text="{Binding PartitionText}" Watermark="auto" AutomationProperties.Name="Partition" />
+        </Grid>
+        <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,14">
+          <TextBlock Classes="eyebrow" Text="KEY" />
+          <TextBox Classes="mono" Text="{Binding Key}" Watermark="(none)" AutomationProperties.Name="Key" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,14,0,0">
+          <TextBlock Classes="eyebrow" Text="HEADERS · ONE PER LINE, name: value" />
+          <TextBox Classes="mono" Text="{Binding HeadersText}" AcceptsReturn="True" Height="70" VerticalContentAlignment="Top" AutomationProperties.Name="Headers" />
+        </StackPanel>
+        <TextBlock DockPanel.Dock="Bottom" Classes="error" Text="{Binding ValueError}" IsVisible="{Binding HasValueError}" Margin="0,6,0,0" />
+        <Border DockPanel.Dock="Bottom" Classes="chip warning" CornerRadius="8" Padding="10,8" Margin="0,8,0,0" IsVisible="{Binding IsRawValue}">
+          <TextBlock Text="{Binding RawNote}" TextWrapping="Wrap" FontWeight="Normal" />
+        </Border>
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Top" Classes="eyebrow" Text="VALUE" Margin="0,0,0,6" />
+          <TextBox Classes="mono" Classes.invalid="{Binding HasValueError}" Text="{Binding Value}" AcceptsReturn="True" TextWrapping="NoWrap"
+                   VerticalContentAlignment="Top" IsReadOnly="{Binding IsRawValue}" AutomationProperties.Name="Value" />
+        </DockPanel>
+      </DockPanel>
+
+      <!-- Review step -->
+      <StackPanel IsVisible="{Binding IsReviewing}" Spacing="14">
+        <Border Classes="chip warning" CornerRadius="10" Padding="14,12">
+          <TextBlock TextWrapping="Wrap" FontWeight="Normal">
+            <Run Text="This writes a real message to " /><Run Text="{Binding Topic}" FontWeight="Bold" /><Run Text=" on " /><Run Text="{Binding ClusterName}" FontWeight="Bold" /><Run Text=". Consumers of that topic will process it." />
+          </TextBlock>
+        </Border>
+        <Border Classes="well" Padding="14">
+          <SelectableTextBlock Classes="mono" FontSize="12" LineHeight="22" Text="{Binding ReviewText}" TextWrapping="Wrap" />
+        </Border>
+        <TextBlock Classes="error" Text="{Binding Error}" TextWrapping="Wrap" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      </StackPanel>
+    </Panel>
+  </DockPanel>
+</Window>
