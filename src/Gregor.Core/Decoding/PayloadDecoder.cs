@@ -34,7 +34,9 @@ public sealed class PayloadDecoder : IPayloadDecoder
             try
             {
                 using var doc = JsonDocument.Parse(text);
-                return new DecodedPayload(PayloadFormat.Json, JsonSerializer.Serialize(doc.RootElement, Pretty));
+                return new DecodedPayload(PayloadFormat.Json,
+                    JsonSerializer.Serialize(doc.RootElement, Pretty),
+                    Compact: JsonSerializer.Serialize(doc.RootElement));
             }
             catch (JsonException) { /* fall through to text */ }
         }

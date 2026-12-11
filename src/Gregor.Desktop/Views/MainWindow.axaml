@@ -67,11 +67,11 @@
         <DataGrid Grid.Row="1" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}"
                   IsReadOnly="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
           <DataGrid.Columns>
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Partition" Binding="{Binding Partition}" Width="80" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Partition" Binding="{Binding Partition}" Width="95" />
             <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Offset" Binding="{Binding Offset}" Width="100" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Timestamp (UTC)" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss.fff'}" Width="190" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Key" Binding="{Binding Key.Display}" Width="200" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Value" Binding="{Binding Value.Display}" Width="*" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Timestamp (UTC)" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss.fff'}" Width="215" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Key" Binding="{Binding Key.Preview}" Width="200" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Value" Binding="{Binding Value.Preview}" Width="*" />
           </DataGrid.Columns>
         </DataGrid>
 

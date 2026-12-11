@@ -56,7 +56,22 @@ public sealed record BrowseRequest
 
 public enum PayloadFormat { Empty, Json, Text, Binary, SchemaRegistry }
 
-public sealed record DecodedPayload(PayloadFormat Format, string Display, int? SchemaId = null);
+/// <param name="Display">Full, human-friendly form (pretty-printed JSON) for detail views.</param>
+/// <param name="Compact">Single-line form for grids/lists; falls back to <paramref name="Display"/>.</param>
+public sealed record DecodedPayload(PayloadFormat Format, string Display, int? SchemaId = null, string? Compact = null)
+{
+    private const int PreviewLength = 300;
+
+    /// <summary>One line, truncated — what a message grid should show.</summary>
+    public string Preview
+    {
+        get
+        {
+            var line = (Compact ?? Display).ReplaceLineEndings(" ");
+            return line.Length <= PreviewLength ? line : line[..PreviewLength] + "…";
+        }
+    }
+}
 
 public sealed record KafkaMessage(
     string Topic,

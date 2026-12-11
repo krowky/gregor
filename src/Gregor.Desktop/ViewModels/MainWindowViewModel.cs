@@ -40,6 +40,7 @@ public partial class MainWindowViewModel(
     [ObservableProperty] private string _newBootstrap = "localhost:9092";
 
     private List<TopicInfo> _allTopics = [];
+    private bool _suppressAutoBrowse;
 
     public async Task InitializeAsync()
     {
@@ -64,7 +65,7 @@ public partial class MainWindowViewModel(
     partial void OnSelectedTopicChanged(TopicInfo? value)
     {
         BrowseCommand.NotifyCanExecuteChanged();
-        if (value is not null) _ = BrowseAsync();
+        if (value is not null && !_suppressAutoBrowse) _ = BrowseAsync();
     }
 
     [RelayCommand]
@@ -89,9 +90,17 @@ public partial class MainWindowViewModel(
 
     private void ApplyTopicSearch()
     {
-        Topics.Clear();
-        foreach (var t in _allTopics.Where(t => t.Name.Contains(TopicSearch, StringComparison.OrdinalIgnoreCase)))
-            Topics.Add(t);
+        // Clearing the list makes the ListBox null the selection; restore it without re-browsing.
+        var selected = SelectedTopic;
+        _suppressAutoBrowse = true;
+        try
+        {
+            Topics.Clear();
+            foreach (var t in _allTopics.Where(t => t.Name.Contains(TopicSearch, StringComparison.OrdinalIgnoreCase)))
+                Topics.Add(t);
+            if (selected is not null && Topics.Contains(selected)) SelectedTopic = selected;
+        }
+        finally { _suppressAutoBrowse = false; }
     }
 
     private bool CanBrowse() => SelectedConnection is not null && SelectedTopic is not null && !IsBrowsing;
