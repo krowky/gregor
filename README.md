@@ -34,12 +34,11 @@ Filter example: `value.status === 'FAILED'`
 
 ## Tests
 
-End-to-end checks against the local broker (20 checks: browsing modes, filters, cancellation, produce, consumer-group lag):
+End-to-end checks against the local broker (browsing modes, filters, cancellation, Load older, Browse unconsumed, produce/re-send, consumer-group lag, Schema Registry Avro + JSON Schema):
 
 ```bash
-docker compose up -d
-./scripts/seed-test-data.sh
-dotnet run --project tests/Gregor.E2E
+docker compose up -d                       # Kafka + Schema Registry
+dotnet run --project tests/Gregor.E2E      # reseeds test data, then runs every check
 ```
 
 ## Design rules

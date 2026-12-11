@@ -13,8 +13,8 @@ public sealed class MessageProducer(KafkaClientFactory factory) : IMessageProduc
 
         var message = new Message<byte[], byte[]>
         {
-            Key = request.Key is null ? null! : Encoding.UTF8.GetBytes(request.Key),
-            Value = request.Value is null ? null! : Encoding.UTF8.GetBytes(request.Value),
+            Key = request.RawKey ?? (request.Key is null ? null! : Encoding.UTF8.GetBytes(request.Key)),
+            Value = request.RawValue ?? (request.Value is null ? null! : Encoding.UTF8.GetBytes(request.Value)),
             Headers = new Headers(),
         };
         foreach (var (k, v) in request.Headers ?? new Dictionary<string, string>())

@@ -4,9 +4,9 @@ using System.Text.Json.Serialization;
 namespace Gregor.Core.Storage;
 
 /// <summary>
-/// MVP store: connections.json in the user's app-data folder.
-/// TODO: move SaslPassword into the OS keychain (DPAPI / macOS Keychain / libsecret) for desktop,
-/// and into a server-side secret store per user for the web host.
+/// Desktop store: connections.json in the user's app-data folder. Passwords go through <see cref="ISecretProtector"/>
+/// (DPAPI on Windows); the file is owner-only (chmod 600) on macOS/Linux.
+/// The web host should register its own per-user store instead.
 /// </summary>
 public sealed class JsonFileConnectionStore : IClusterConnectionStore
 {
@@ -17,10 +17,14 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
     };
 
     private readonly string _path;
+    private readonly ISecretProtector _secrets;
     private readonly SemaphoreSlim _lock = new(1, 1);
 
-    public JsonFileConnectionStore(string? path = null)
+    public JsonFileConnectionStore(string? path = null) : this(new FilePermissionSecretProtector(), path) { }
+
+    public JsonFileConnectionStore(ISecretProtector secrets, string? path = null)
     {
+        _secrets = secrets;
         _path = path ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Gregor", "connections.json");
     }
@@ -57,15 +61,28 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
     {
         if (!File.Exists(_path)) return [];
         await using var stream = File.OpenRead(_path);
-        return await JsonSerializer.DeserializeAsync<List<ClusterConnection>>(stream, Options, ct) ?? [];
+        var stored = await JsonSerializer.DeserializeAsync<List<ClusterConnection>>(stream, Options, ct) ?? [];
+        return stored.Select(c => c with
+        {
+            SaslPassword = c.SaslPassword is null ? null : _secrets.Unprotect(c.SaslPassword),
+            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : _secrets.Unprotect(c.SchemaRegistryPassword),
+        }).ToList();
     }
 
     private async Task WriteAsync(List<ClusterConnection> all, CancellationToken ct)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+        var protectedAll = all.Select(c => c with
+        {
+            SaslPassword = c.SaslPassword is null ? null : _secrets.Protect(c.SaslPassword),
+            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : _secrets.Protect(c.SchemaRegistryPassword),
+        }).ToList();
+
         var tmp = _path + ".tmp";
         await using (var stream = File.Create(tmp))
-            await JsonSerializer.SerializeAsync(stream, all, Options, ct);
+            await JsonSerializer.SerializeAsync(stream, protectedAll, Options, ct);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         File.Move(tmp, _path, overwrite: true);
     }
 }

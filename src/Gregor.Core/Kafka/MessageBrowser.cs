@@ -12,7 +12,7 @@ namespace Gregor.Core.Kafka;
 /// </summary>
 public sealed class MessageBrowser(
     KafkaClientFactory factory,
-    IPayloadDecoder decoder,
+    IPayloadDecoderFactory decoderFactory,
     IMessageFilterFactory filterFactory) : IMessageBrowser
 {
     private static readonly TimeSpan MetadataTimeout = TimeSpan.FromSeconds(10);
@@ -23,6 +23,7 @@ public sealed class MessageBrowser(
         var conn = await factory.GetConnectionAsync(request.ClusterId, ct);
         // Compile the filter up front so syntax errors surface before we start reading.
         var filter = filterFactory.Create(request.Filter);
+        var decoder = decoderFactory.Create(conn);
 
         var channel = Channel.CreateBounded<KafkaMessage>(new BoundedChannelOptions(1_000)
         {
@@ -33,7 +34,7 @@ public sealed class MessageBrowser(
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var worker = Task.Factory.StartNew(
-            () => ConsumeLoop(conn, request, filter, channel.Writer, linked.Token),
+            () => ConsumeLoop(conn, request, filter, decoder, channel.Writer, linked.Token),
             linked.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
         try
@@ -53,7 +54,7 @@ public sealed class MessageBrowser(
         }
     }
 
-    private void ConsumeLoop(ClusterConnection conn, BrowseRequest req, IMessageFilter? filter, ChannelWriter<KafkaMessage> writer, CancellationToken ct)
+    private void ConsumeLoop(ClusterConnection conn, BrowseRequest req, IMessageFilter? filter, IPayloadDecoder decoder, ChannelWriter<KafkaMessage> writer, CancellationToken ct)
     {
         Exception? error = null;
         try
@@ -80,7 +81,7 @@ public sealed class MessageBrowser(
                 if (result.Offset.Value >= endOffsets[partition]) continue;
 
                 scanned++;
-                var msg = Map(result);
+                var msg = Map(result, decoder);
                 if (filter is not null && !filter.Matches(msg)) continue;
 
                 // Blocking write applies back-pressure if the UI/websocket is slower than Kafka.
@@ -102,6 +103,10 @@ public sealed class MessageBrowser(
         if (req.Partition is int single)
         {
             partitionIds = [single];
+        }
+        else if (req.StartFrom == StartFrom.Offset && req.StartOffsets is { Count: > 0 } starts)
+        {
+            partitionIds = starts.Keys.Order().ToList();
         }
         else
         {
@@ -134,13 +139,17 @@ public sealed class MessageBrowser(
         foreach (var p in partitionIds)
         {
             long low = watermarks[p].Low.Value, high = watermarks[p].High.Value;
-            if (high <= low) continue; // empty partition
+            // "Load older": read only below the oldest offset already shown.
+            if (req.EndBefore is not null && req.EndBefore.TryGetValue(p, out var endBefore))
+                high = Math.Min(high, endBefore);
+            if (high <= low) continue; // empty partition (or nothing older left)
 
             long start = req.StartFrom switch
             {
                 StartFrom.Oldest => low,
                 StartFrom.Newest => Math.Max(low, high - perPartition),
-                StartFrom.Offset => Math.Clamp(req.Offset ?? low, low, high),
+                StartFrom.Offset => Math.Clamp(
+                    req.StartOffsets is not null && req.StartOffsets.TryGetValue(p, out var so) ? so : req.Offset ?? low, low, high),
                 // OffsetsForTimes returns -1 (End) when no message is at/after the timestamp.
                 StartFrom.Timestamp => timestampOffsets![p] < 0 ? high : Math.Max(low, timestampOffsets[p]),
                 _ => low,
@@ -154,7 +163,7 @@ public sealed class MessageBrowser(
         return (assignments, endOffsets);
     }
 
-    private KafkaMessage Map(ConsumeResult<byte[], byte[]> r)
+    private static KafkaMessage Map(ConsumeResult<byte[], byte[]> r, IPayloadDecoder decoder)
     {
         var headers = new Dictionary<string, string>(StringComparer.Ordinal);
         if (r.Message.Headers is { } hs)
@@ -172,6 +181,10 @@ public sealed class MessageBrowser(
             decoder.Decode(r.Message.Key ?? []),
             decoder.Decode(r.Message.Value ?? []),
             headers,
-            keyLen + valLen);
+            keyLen + valLen)
+        {
+            RawKey = r.Message.Key,
+            RawValue = r.Message.Value,
+        };
     }
 }

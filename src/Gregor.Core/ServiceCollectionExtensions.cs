@@ -15,9 +15,10 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddGregorCore(this IServiceCollection services)
     {
-        services.TryAddSingleton<IClusterConnectionStore>(_ => new JsonFileConnectionStore());
+        services.TryAddSingleton<ISecretProtector>(_ => SecretProtector.ForCurrentPlatform());
+        services.TryAddSingleton<IClusterConnectionStore>(sp => new JsonFileConnectionStore(sp.GetRequiredService<ISecretProtector>()));
         services.TryAddSingleton<KafkaClientFactory>();
-        services.TryAddSingleton<IPayloadDecoder, PayloadDecoder>();
+        services.TryAddSingleton<IPayloadDecoderFactory, PayloadDecoderFactory>();
         services.TryAddSingleton<IMessageFilterFactory, JsMessageFilterFactory>();
         services.TryAddSingleton<IClusterService, ClusterService>();
         services.TryAddSingleton<IMessageBrowser, MessageBrowser>();

@@ -22,7 +22,8 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
             foreach (var t in metadata.Topics.OrderBy(t => t.Topic, StringComparer.OrdinalIgnoreCase))
             {
                 ct.ThrowIfCancellationRequested();
-                var isInternal = t.Topic.StartsWith("__", StringComparison.Ordinal) || t.Topic.StartsWith("_confluent", StringComparison.Ordinal);
+                // Convention: leading underscore = internal (__consumer_offsets, _schemas, _confluent-*, connect's _connect-*).
+                var isInternal = t.Topic.StartsWith('_');
                 if (isInternal && !includeInternal) continue;
                 if (t.Error.IsError) continue;
 
@@ -76,6 +77,30 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
     public async Task<IReadOnlyList<ConsumerGroupLag>> GetConsumerGroupLagAsync(Guid clusterId, string groupId, CancellationToken ct = default)
     {
         var conn = await factory.GetConnectionAsync(clusterId, ct);
+        return await GetLagAsync(conn, groupId, ct);
+    }
+
+    public async Task<ConsumerGroupDetails> GetConsumerGroupDetailsAsync(Guid clusterId, string groupId, CancellationToken ct = default)
+    {
+        var conn = await factory.GetConnectionAsync(clusterId, ct);
+        using var admin = factory.CreateAdmin(conn);
+
+        var described = await admin.DescribeConsumerGroupsAsync([groupId], new DescribeConsumerGroupsOptions { RequestTimeout = Timeout });
+        var group = described.ConsumerGroupDescriptions.Single();
+        var lag = await GetLagAsync(conn, groupId, ct);
+
+        return new ConsumerGroupDetails(groupId, group.State.ToString(), group.Members.Count, lag);
+    }
+
+    public Task<int> TestConnectionAsync(ClusterConnection connection, CancellationToken ct = default)
+        => Task.Run(() =>
+        {
+            using var admin = factory.CreateAdmin(connection);
+            return admin.GetMetadata(TimeSpan.FromSeconds(8)).Brokers.Count;
+        }, ct);
+
+    private async Task<IReadOnlyList<ConsumerGroupLag>> GetLagAsync(ClusterConnection conn, string groupId, CancellationToken ct)
+    {
         using var admin = factory.CreateAdmin(conn);
 
         // null partition list = all partitions the group has committed offsets for
@@ -93,7 +118,8 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
                 .Select(p =>
                 {
                     var w = consumer.QueryWatermarkOffsets(p.TopicPartition, Timeout);
-                    return new ConsumerGroupLag(groupId, p.Topic, p.Partition.Value, p.Offset.Value, w.High.Value);
+                    var c = p.Offset.Value >= 0 ? p.Offset.Value : -1; // Offset.Unset (-1001) → no commit
+                    return new ConsumerGroupLag(groupId, p.Topic, p.Partition.Value, c, w.Low.Value, w.High.Value);
                 })
                 .ToList();
         }, ct);

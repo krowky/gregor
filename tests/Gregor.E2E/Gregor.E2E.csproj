@@ -4,5 +4,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Gregor.Core\Gregor.Core.csproj" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.16" />
+    <PackageReference Include="Confluent.SchemaRegistry.Serdes.Avro" Version="2.16.0" />
   </ItemGroup>
 </Project>

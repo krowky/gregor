@@ -14,6 +14,18 @@ public sealed class JsMessageFilterFactory : IMessageFilterFactory
 {
     public IMessageFilter? Create(string? expression)
         => string.IsNullOrWhiteSpace(expression) ? null : new JsMessageFilter(expression);
+
+    public string? Validate(string? expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression)) return null;
+        try { _ = new JsMessageFilter(expression); return null; }
+        catch (FilterSyntaxException ex)
+        {
+            // Positions refer to the wrapper function, not what the user typed, so drop them.
+            var msg = System.Text.RegularExpressions.Regex.Replace(ex.InnerException?.Message ?? ex.Message, @"\s*\(<anonymous>:\d+:\d+\)", "");
+            return msg == "Unexpected token ')'" ? "The expression looks incomplete" : msg;
+        }
+    }
 }
 
 internal sealed class JsMessageFilter : IMessageFilter

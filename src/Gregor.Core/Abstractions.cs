@@ -16,6 +16,10 @@ public interface IClusterService
     Task<IReadOnlyList<PartitionInfo>> GetPartitionsAsync(Guid clusterId, string topic, CancellationToken ct = default);
     Task<IReadOnlyList<ConsumerGroupInfo>> GetConsumerGroupsAsync(Guid clusterId, CancellationToken ct = default);
     Task<IReadOnlyList<ConsumerGroupLag>> GetConsumerGroupLagAsync(Guid clusterId, string groupId, CancellationToken ct = default);
+    /// <summary>State, member count and per-partition lag for one group.</summary>
+    Task<ConsumerGroupDetails> GetConsumerGroupDetailsAsync(Guid clusterId, string groupId, CancellationToken ct = default);
+    /// <summary>Tests connectivity; returns broker count.</summary>
+    Task<int> TestConnectionAsync(ClusterConnection connection, CancellationToken ct = default);
 }
 
 /// <summary>Reads messages without side effects (never commits offsets). Streams so both Avalonia and SignalR can consume it.</summary>
@@ -34,6 +38,12 @@ public interface IPayloadDecoder
     DecodedPayload Decode(ReadOnlySpan<byte> bytes);
 }
 
+/// <summary>Creates a decoder bound to one cluster (so it can use that cluster's Schema Registry).</summary>
+public interface IPayloadDecoderFactory
+{
+    IPayloadDecoder Create(ClusterConnection connection);
+}
+
 /// <summary>Compiled filter for one browse session. Not thread-safe; create one per session.</summary>
 public interface IMessageFilter
 {
@@ -44,4 +54,14 @@ public interface IMessageFilterFactory
 {
     /// <returns>A filter, or null when the expression is empty (match everything).</returns>
     IMessageFilter? Create(string? expression);
+
+    /// <returns>null when valid (or empty), else a short error message for the UI.</returns>
+    string? Validate(string? expression);
+}
+
+/// <summary>Protects secrets at rest (passwords in the connection store).</summary>
+public interface ISecretProtector
+{
+    string Protect(string plaintext);
+    string Unprotect(string stored);
 }

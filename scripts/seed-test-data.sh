@@ -6,6 +6,7 @@ cd "$(dirname "$0")/.."
 K="docker compose exec -T kafka /opt/kafka/bin"; B="--bootstrap-server localhost:9092"
 
 $K/kafka-topics.sh $B --delete --topic orders 2>/dev/null || true
+$K/kafka-topics.sh $B --delete --topic 'payments-avro-.*' 2>/dev/null || true
 $K/kafka-consumer-groups.sh $B --delete --group billing-service >/dev/null 2>&1 || true
 sleep 3
 $K/kafka-topics.sh $B --create --topic orders --partitions 3
