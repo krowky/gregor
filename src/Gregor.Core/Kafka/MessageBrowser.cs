@@ -1,0 +1,177 @@
+using System.Runtime.CompilerServices;
+using System.Text;
+using System.Threading.Channels;
+using Confluent.Kafka;
+
+namespace Gregor.Core.Kafka;
+
+/// <summary>
+/// Reads a bounded range of a topic. The blocking librdkafka consume loop runs on a dedicated thread
+/// and pushes into a bounded Channel; callers get an IAsyncEnumerable (works for Avalonia and SignalR alike).
+/// Stops when every partition reaches the high watermark captured at start, the limit is hit, or ct is cancelled.
+/// </summary>
+public sealed class MessageBrowser(
+    KafkaClientFactory factory,
+    IPayloadDecoder decoder,
+    IMessageFilterFactory filterFactory) : IMessageBrowser
+{
+    private static readonly TimeSpan MetadataTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan PollTimeout = TimeSpan.FromMilliseconds(250);
+
+    public async IAsyncEnumerable<KafkaMessage> BrowseAsync(BrowseRequest request, [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        var conn = await factory.GetConnectionAsync(request.ClusterId, ct);
+        // Compile the filter up front so syntax errors surface before we start reading.
+        var filter = filterFactory.Create(request.Filter);
+
+        var channel = Channel.CreateBounded<KafkaMessage>(new BoundedChannelOptions(1_000)
+        {
+            SingleReader = true,
+            SingleWriter = true,
+            FullMode = BoundedChannelFullMode.Wait,
+        });
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var worker = Task.Factory.StartNew(
+            () => ConsumeLoop(conn, request, filter, channel.Writer, linked.Token),
+            linked.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+        try
+        {
+            await foreach (var msg in channel.Reader.ReadAllAsync(ct))
+            {
+                // ReadAllAsync drains already-buffered items without checking the token, so check per item.
+                ct.ThrowIfCancellationRequested();
+                yield return msg;
+            }
+
+            await worker; // propagate worker exceptions
+        }
+        finally
+        {
+            linked.Cancel(); // consumer stopped iterating early → stop the worker
+        }
+    }
+
+    private void ConsumeLoop(ClusterConnection conn, BrowseRequest req, IMessageFilter? filter, ChannelWriter<KafkaMessage> writer, CancellationToken ct)
+    {
+        Exception? error = null;
+        try
+        {
+            using var consumer = factory.CreateBrowsingConsumer(conn);
+            var (assignments, endOffsets) = ResolveStartPositions(conn, consumer, req);
+
+            if (assignments.Count == 0) return;
+            consumer.Assign(assignments);
+
+            var remaining = new HashSet<int>(assignments.Select(a => a.Partition.Value));
+            int emitted = 0, scanned = 0;
+
+            while (remaining.Count > 0 && emitted < req.Limit && scanned < req.MaxScanned && !ct.IsCancellationRequested)
+            {
+                var result = consumer.Consume(PollTimeout);
+                if (result is null) continue;
+
+                var partition = result.Partition.Value;
+                if (result.IsPartitionEOF) { remaining.Remove(partition); continue; }
+
+                // Stop at the high watermark captured at start, so a busy topic doesn't stream forever.
+                if (result.Offset.Value >= endOffsets[partition] - 1) remaining.Remove(partition);
+                if (result.Offset.Value >= endOffsets[partition]) continue;
+
+                scanned++;
+                var msg = Map(result);
+                if (filter is not null && !filter.Matches(msg)) continue;
+
+                // Blocking write applies back-pressure if the UI/websocket is slower than Kafka.
+                writer.WriteAsync(msg, ct).AsTask().GetAwaiter().GetResult();
+                emitted++;
+            }
+
+            consumer.Close();
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { error = ex; }
+        finally { writer.TryComplete(error); }
+    }
+
+    private (List<TopicPartitionOffset> Assignments, Dictionary<int, long> EndOffsets) ResolveStartPositions(
+        ClusterConnection conn, IConsumer<byte[], byte[]> consumer, BrowseRequest req)
+    {
+        List<int> partitionIds;
+        if (req.Partition is int single)
+        {
+            partitionIds = [single];
+        }
+        else
+        {
+            using var admin = factory.CreateAdmin(conn);
+            var topic = admin.GetMetadata(req.Topic, MetadataTimeout).Topics.Single();
+            if (topic.Error.IsError) throw new KafkaException(topic.Error);
+            partitionIds = topic.Partitions.Select(p => p.PartitionId).Order().ToList();
+        }
+
+        var watermarks = partitionIds.ToDictionary(
+            p => p,
+            p => consumer.QueryWatermarkOffsets(new TopicPartition(req.Topic, p), MetadataTimeout));
+
+        // For "newest", take an even share of the limit from each partition.
+        // (With a filter you may get fewer than Limit matches — the user can then page further back.)
+        var perPartition = Math.Max(1, (int)Math.Ceiling(req.Limit / (double)Math.Max(1, partitionIds.Count)));
+
+        Dictionary<int, long>? timestampOffsets = null;
+        if (req.StartFrom == StartFrom.Timestamp)
+        {
+            var ts = new Timestamp((req.Timestamp ?? DateTimeOffset.UtcNow).UtcDateTime);
+            timestampOffsets = consumer
+                .OffsetsForTimes(partitionIds.Select(p => new TopicPartitionTimestamp(req.Topic, p, ts)), MetadataTimeout)
+                .ToDictionary(o => o.Partition.Value, o => o.Offset.Value);
+        }
+
+        var assignments = new List<TopicPartitionOffset>();
+        var endOffsets = new Dictionary<int, long>();
+
+        foreach (var p in partitionIds)
+        {
+            long low = watermarks[p].Low.Value, high = watermarks[p].High.Value;
+            if (high <= low) continue; // empty partition
+
+            long start = req.StartFrom switch
+            {
+                StartFrom.Oldest => low,
+                StartFrom.Newest => Math.Max(low, high - perPartition),
+                StartFrom.Offset => Math.Clamp(req.Offset ?? low, low, high),
+                // OffsetsForTimes returns -1 (End) when no message is at/after the timestamp.
+                StartFrom.Timestamp => timestampOffsets![p] < 0 ? high : Math.Max(low, timestampOffsets[p]),
+                _ => low,
+            };
+
+            if (start >= high) continue;
+            assignments.Add(new TopicPartitionOffset(req.Topic, p, start));
+            endOffsets[p] = high;
+        }
+
+        return (assignments, endOffsets);
+    }
+
+    private KafkaMessage Map(ConsumeResult<byte[], byte[]> r)
+    {
+        var headers = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (r.Message.Headers is { } hs)
+            foreach (var h in hs)
+                headers[h.Key] = h.GetValueBytes() is { } b ? Encoding.UTF8.GetString(b) : "";
+
+        var keyLen = r.Message.Key?.Length ?? 0;
+        var valLen = r.Message.Value?.Length ?? 0;
+
+        return new KafkaMessage(
+            r.Topic,
+            r.Partition.Value,
+            r.Offset.Value,
+            r.Message.Timestamp.UtcDateTime,
+            decoder.Decode(r.Message.Key ?? []),
+            decoder.Decode(r.Message.Value ?? []),
+            headers,
+            keyLen + valLen);
+    }
+}

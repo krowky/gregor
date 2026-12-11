@@ -1,0 +1,70 @@
+using Jint;
+using Jint.Native;
+using Jint.Runtime;
+
+namespace Gregor.Core.Filtering;
+
+/// <summary>
+/// Filters messages with a JavaScript boolean expression evaluated by Jint (pure .NET, sandboxed).
+/// Available variables: <c>key</c>, <c>value</c> (parsed JSON when possible, else string),
+/// <c>headers</c> (object), <c>partition</c>, <c>offset</c>, <c>timestamp</c> (ms since epoch).
+/// Example: <c>value.status === 'FAILED' &amp;&amp; headers['source'] === 'billing'</c>
+/// </summary>
+public sealed class JsMessageFilterFactory : IMessageFilterFactory
+{
+    public IMessageFilter? Create(string? expression)
+        => string.IsNullOrWhiteSpace(expression) ? null : new JsMessageFilter(expression);
+}
+
+internal sealed class JsMessageFilter : IMessageFilter
+{
+    private readonly Engine _engine;
+    private readonly JsValue _predicate;
+
+    public JsMessageFilter(string expression)
+    {
+        _engine = new Engine(o => o
+            .TimeoutInterval(TimeSpan.FromMilliseconds(100))
+            .LimitRecursion(64));
+
+        // Wrap the user expression in a function once, so parse errors surface before any message is read.
+        try
+        {
+            _predicate = _engine.Evaluate($$"""
+            (function (rawKey, rawValue, headers, partition, offset, timestamp) {
+                function parse(s) { try { return JSON.parse(s); } catch (e) { return s; } }
+                const key = parse(rawKey);
+                const value = parse(rawValue);
+                return ({{expression}});
+            })
+            """);
+        }
+        catch (JintException ex)
+        {
+            throw new FilterSyntaxException(expression, ex.Message, ex);
+        }
+    }
+
+    public bool Matches(KafkaMessage m)
+    {
+        try
+        {
+            var result = _engine.Invoke(_predicate,
+                RawOrNull(m.Key), RawOrNull(m.Value),
+                m.Headers, m.Partition, m.Offset, m.Timestamp.ToUnixTimeMilliseconds());
+            return TypeConverter.ToBoolean(result);
+        }
+        catch (Exception ex) when (ex is JintException or TimeoutException)
+        {
+            return false; // e.g. "cannot read property of undefined" on messages with a different shape
+        }
+    }
+
+    private static object? RawOrNull(DecodedPayload p) => p.Format is PayloadFormat.Empty ? null : p.Display;
+}
+
+public sealed class FilterSyntaxException(string expression, string detail, Exception inner)
+    : Exception($"Invalid filter expression: {detail}", inner)
+{
+    public string Expression { get; } = expression;
+}

@@ -1,0 +1,103 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gregor.Desktop.ViewModels"
+        xmlns:core="using:Gregor.Core"
+        x:Class="Gregor.Desktop.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="Gregor" Width="1400" Height="850">
+
+  <DockPanel>
+
+    <!-- Status bar -->
+    <Border DockPanel.Dock="Bottom" Padding="8,4" Background="{DynamicResource SystemControlBackgroundChromeMediumLowBrush}">
+      <TextBlock Text="{Binding Status}" />
+    </Border>
+
+    <Grid ColumnDefinitions="300,4,*">
+
+      <!-- Left: connections + topics -->
+      <DockPanel Grid.Column="0" Margin="8">
+        <StackPanel DockPanel.Dock="Top" Spacing="6">
+          <TextBlock Text="Cluster" FontWeight="SemiBold" />
+          <ComboBox ItemsSource="{Binding Connections}" SelectedItem="{Binding SelectedConnection}" HorizontalAlignment="Stretch" />
+
+          <Expander Header="Add connection">
+            <StackPanel Spacing="6">
+              <TextBox Watermark="Name" Text="{Binding NewName}" />
+              <TextBox Watermark="Bootstrap servers" Text="{Binding NewBootstrap}" />
+              <Button Content="Save" Command="{Binding AddConnectionCommand}" />
+            </StackPanel>
+          </Expander>
+
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="⟳" Command="{Binding LoadTopicsCommand}" Margin="4,0,0,0" ToolTip.Tip="Reload topics" />
+            <TextBox Watermark="Search topics…" Text="{Binding TopicSearch}" />
+          </DockPanel>
+        </StackPanel>
+
+        <ListBox ItemsSource="{Binding Topics}" SelectedItem="{Binding SelectedTopic}" Margin="0,6,0,0">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="core:TopicInfo">
+              <StackPanel>
+                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                <TextBlock FontSize="11" Opacity="0.6">
+                  <Run Text="{Binding PartitionCount}" /><Run Text=" partitions · " /><Run Text="{Binding MessageCount}" /><Run Text=" msgs" />
+                </TextBlock>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </DockPanel>
+
+      <GridSplitter Grid.Column="1" ResizeDirection="Columns" />
+
+      <!-- Right: browser -->
+      <Grid Grid.Column="2" RowDefinitions="Auto,*,4,250" Margin="8">
+
+        <!-- Toolbar -->
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+          <ComboBox ItemsSource="{Binding StartModes}" SelectedItem="{Binding StartFrom}" Width="130" />
+          <NumericUpDown Value="{Binding Limit}" Minimum="1" Maximum="100000" Increment="100" Width="140" FormatString="0" />
+          <TextBox Watermark="JS filter, e.g. value.status === 'FAILED'" Text="{Binding Filter}" Width="420" />
+          <Button Content="Browse" Command="{Binding BrowseCommand}" Classes="accent" />
+          <Button Content="Stop" Command="{Binding StopCommand}" />
+        </StackPanel>
+
+        <!-- Messages -->
+        <DataGrid Grid.Row="1" ItemsSource="{Binding Messages}" SelectedItem="{Binding SelectedMessage}"
+                  IsReadOnly="True" CanUserSortColumns="True" GridLinesVisibility="Horizontal">
+          <DataGrid.Columns>
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Partition" Binding="{Binding Partition}" Width="80" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Offset" Binding="{Binding Offset}" Width="100" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Timestamp (UTC)" Binding="{Binding Timestamp, StringFormat='yyyy-MM-dd HH:mm:ss.fff'}" Width="190" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Key" Binding="{Binding Key.Display}" Width="200" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Value" Binding="{Binding Value.Display}" Width="*" />
+          </DataGrid.Columns>
+        </DataGrid>
+
+        <GridSplitter Grid.Row="2" ResizeDirection="Rows" />
+
+        <!-- Detail -->
+        <TabControl Grid.Row="3">
+          <TabItem Header="Value">
+            <TextBox IsReadOnly="True" AcceptsReturn="True" TextWrapping="NoWrap" FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+                     Text="{Binding SelectedMessage.Value.Display, FallbackValue=''}" />
+          </TabItem>
+          <TabItem Header="Key">
+            <TextBox IsReadOnly="True" AcceptsReturn="True" FontFamily="Cascadia Mono, Consolas, Menlo, monospace"
+                     Text="{Binding SelectedMessage.Key.Display, FallbackValue=''}" />
+          </TabItem>
+          <TabItem Header="Headers">
+            <ItemsControl ItemsSource="{Binding SelectedMessage.Headers}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{ReflectionBinding}" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" />
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </TabItem>
+        </TabControl>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</Window>

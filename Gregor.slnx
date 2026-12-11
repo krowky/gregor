@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Gregor.Api/Gregor.Api.csproj" />
+    <Project Path="src/Gregor.Core/Gregor.Core.csproj" />
+    <Project Path="src/Gregor.Desktop/Gregor.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Gregor.E2E/Gregor.E2E.csproj" />
+  </Folder>
+</Solution>
