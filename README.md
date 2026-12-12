@@ -10,7 +10,8 @@ see consumer-group lag, and re-send messages. Read-only by default: browsing nev
 - **Clusters**: add/edit connections (bootstrap servers, SSL/SASL PLAIN/SCRAM, optional Schema Registry with basic auth),
   test connection. Passwords in the OS keychain: DPAPI (Windows), Keychain (macOS), Secret Service (Linux).
 - **Messages**: start from Newest / Oldest / Offset / Time, one partition or all, limit; JavaScript filter
-  (`value.status === 'FAILED' && headers.source === 'shop'`) with inline syntax errors. Newest + filter scans backwards
+  (`value.status === 'FAILED' && headers.source === 'shop'`) with inline syntax errors; a filter that runs over 1 s on one
+  message (a loop that never ends) stops the read and says where. Newest + filter scans backwards
   until it has enough matches; **Load older** pages back without gaps or duplicates; live "N scanned" progress.
   Inspector with syntax-coloured JSON, key and headers; Copy JSON.
 - **Schema Registry**: Avro, Protobuf (from the registry's .proto, no generated classes) and JSON Schema decode to

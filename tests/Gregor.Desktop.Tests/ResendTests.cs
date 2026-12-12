@@ -125,7 +125,7 @@ public class ResendTests
         var record = new FakeRecord(0, 0, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc), 0) { Content = message };
         var log = new FakeLog("payments", new Dictionary<int, (long, long, IReadOnlyList<FakeRecord>)> { [0] = (0, 1, [record]) });
         var cluster = new FakeKafkaClients(log, seed);
-        var browser = new MessageBrowser(cluster, Decoders, new JsMessageFilterFactory(), new FakeTimeProvider());
+        var browser = new MessageBrowser(cluster, Decoders, new JsMessageFilterFactory(TimeProvider.System), new FakeTimeProvider());
         var read = Task.Run(async () =>
         {
             var list = new List<KafkaMessage>();
@@ -150,7 +150,7 @@ public class ResendTests
 
     private static ProduceViewModel Open(KafkaMessage m, FakeKafkaClients cluster)
     {
-        var vm = new ProduceViewModel(new MessageProducer(cluster, Decoders), new JsMessageFilterFactory(), FakeKafkaClients.Connection, m.Topic);
+        var vm = new ProduceViewModel(new MessageProducer(cluster, Decoders), new JsMessageFilterFactory(TimeProvider.System), FakeKafkaClients.Connection, m.Topic);
         vm.LoadFrom(m);
         return vm;
     }

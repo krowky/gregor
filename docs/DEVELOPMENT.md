@@ -44,6 +44,10 @@ Browsing and resets are tested the same way, without a broker:
   the first fetch, a message after pause, pause state surviving a new assignment). Forward browses must return the
   first matches from the start position; "Load older" pages must never repeat or skip a match, must go backwards, and
   must be full unless nothing older is left or the scan limit stopped them.
+- `FilterTests`: random JavaScript filters over random messages agree with a small reference evaluator (a runtime error
+  is "no match"); validation and compilation agree on any input and never run the expression; the per-message time
+  and memory limits stop a runaway filter (with the browse reporting where) but never trip on ordinary ones. The time
+  limit runs on the injected `TimeProvider`, so tests use a clock that ticks on every read.
 - `ResetTargetsTests` checks where a reset moves a group: inside the log, what the strategy says (exact arithmetic, no
   overflow), and Undo puts back exactly the previous offset.
 

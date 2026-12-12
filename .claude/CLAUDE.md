@@ -24,6 +24,8 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
   raw bytes (`RawKey`/`RawValue`/`RawHeaders`) are kept only when `Text`/`Headers` aren't exactly the original; the grid's
   collection is replaced in one step, never row by row.
 - Re-send sends whatever wasn't edited as the original bytes (`ResendTests` checks this for every payload shape).
+- Filters are one JavaScript expression (checked with the parser before it is wrapped, so it can't run code while being
+  validated), with per-message time and memory limits that stop the read with an error rather than silently not matching.
 - Kafka offsets can have gaps: never rely on seeing offset `end-1` (see `MessageBrowser.ScanWindow`).
 - Reset offsets keeps all its safeguards (preview, active-group block, type-to-confirm, stale-preview refusal, audit log, undo).
 - Testability comes from the architecture, not from test hooks: time is `TimeProvider` from DI (never `DateTime.Now`
