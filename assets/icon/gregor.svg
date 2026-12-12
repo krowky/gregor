@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Gregor app icon: a beetle (Gregor Samsa) in the app's accent green on the graphite tile. -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#12171A"/>
+  <rect x="68" y="68" width="888" height="888" rx="196" fill="none" stroke="#263035" stroke-width="8"/>
+  <g stroke="#3DDC97" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <!-- antennae -->
+    <path d="M478 262 C 450 210, 420 180, 380 160"/>
+    <path d="M546 262 C 574 210, 604 180, 644 160"/>
+    <!-- legs (left) -->
+    <path d="M340 470 L 250 425 L 215 340"/>
+    <path d="M318 610 L 205 610 L 165 545"/>
+    <path d="M345 750 L 250 805 L 230 880"/>
+    <!-- legs (right) -->
+    <path d="M684 470 L 774 425 L 809 340"/>
+    <path d="M706 610 L 819 610 L 859 545"/>
+    <path d="M679 750 L 774 805 L 794 880"/>
+  </g>
+  <!-- head -->
+  <ellipse cx="512" cy="318" rx="94" ry="80" fill="#3DDC97"/>
+  <!-- body -->
+  <ellipse cx="512" cy="610" rx="200" ry="252" fill="#3DDC97"/>
+  <!-- wing split + neck gap -->
+  <path d="M512 392 L 512 846" stroke="#12171A" stroke-width="24" stroke-linecap="round"/>
+  <path d="M430 380 Q 512 405 594 380" stroke="#12171A" stroke-width="20" fill="none" stroke-linecap="round"/>
+</svg>

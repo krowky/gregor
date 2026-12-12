@@ -1,4 +1,5 @@
 <Window xmlns="https://github.com/avaloniaui"
+        Icon="/Assets/gregor.ico"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:Gregor.Desktop.ViewModels"
         x:Class="Gregor.Desktop.Views.ProduceDialog"

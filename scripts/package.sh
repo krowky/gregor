@@ -49,6 +49,7 @@ want macos && for arch in arm64 x64; do
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
   cp "$OUT/.build/osx-$arch/Gregor" "$app/Contents/MacOS/Gregor"
   chmod +x "$app/Contents/MacOS/Gregor"
+  cp assets/icon/gregor.icns "$app/Contents/Resources/gregor.icns"
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -57,6 +58,7 @@ want macos && for arch in arm64 x64; do
   <key>CFBundleDisplayName</key><string>Gregor</string>
   <key>CFBundleIdentifier</key><string>app.gregor.desktop</string>
   <key>CFBundleExecutable</key><string>Gregor</string>
+  <key>CFBundleIconFile</key><string>gregor</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
@@ -82,17 +84,19 @@ if want linux; then
 publish linux-x64
 mkdir -p "$OUT/.pkg/linux/gregor"
 cp "$OUT/.build/linux-x64/Gregor" "$OUT/.pkg/linux/gregor/gregor" && chmod +x "$OUT/.pkg/linux/gregor/gregor"
+cp assets/icon/gregor-256.png "$OUT/.pkg/linux/gregor/gregor.png"
 cat > "$OUT/.pkg/linux/gregor/gregor.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Gregor
 Comment=Kafka browser
 Exec=gregor
+Icon=gregor
 Terminal=false
 Categories=Development;
 EOF
-readme "Start: ./gregor (x64, glibc-based distributions). Optional: copy gregor to ~/.local/bin and gregor.desktop to
-~/.local/share/applications. Passwords go to GNOME Keyring/KWallet when secret-tool (libsecret-tools) is installed." \
+readme "Start: ./gregor (x64, glibc-based distributions). To add it to your app launcher: copy gregor to ~/.local/bin,
+gregor.desktop to ~/.local/share/applications and gregor.png to ~/.local/share/icons/hicolor/256x256/apps/. Passwords go to GNOME Keyring/KWallet when secret-tool (libsecret-tools) is installed." \
   > "$OUT/.pkg/linux/gregor/Read me first.txt"
 tar -C "$OUT/.pkg/linux" -czf "$OUT/Gregor-$VERSION-linux-x64.tar.gz" gregor
 fi
