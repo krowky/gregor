@@ -33,7 +33,12 @@ Not yet: creating/deleting topics, ACLs, Kafka Connect, the web UI, editing Prot
 
 ## Download & run
 
-`./scripts/package.sh` builds self-contained packages (no .NET needed) into `dist/`:
+Download builds from the repo's **Releases** page. To publish a version: bump `<Version>` in
+`src/Gregor.Desktop/Gregor.Desktop.csproj`, optionally add `docs/release-notes/vX.Y.Z.md`, then run the **Release**
+workflow from the Actions tab (or push a `vX.Y.Z` tag). It builds every platform and creates the release.
+
+Locally, `./scripts/package.sh` builds the same self-contained packages (no .NET needed) into `dist/`
+(`PLATFORMS="windows linux macos"` picks which):
 Windows (`Gregor.exe`), macOS Apple Silicon and Intel (`Gregor.app`), Linux x64 (`gregor`). Each has a
 "Read me first.txt" with the one-time OS security steps for unsigned apps.
 

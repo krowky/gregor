@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Builds ready-to-run Gregor packages for Windows, macOS (Apple Silicon + Intel) and Linux into ./dist.
-# Each is self-contained (no .NET install needed). macOS bundles are ad-hoc signed when `rcodesign` is available
-# (cargo install apple-codesign); otherwise sign them on a Mac with: codesign --force --deep -s - Gregor.app
+# Builds ready-to-run Gregor packages into ./dist. Each is self-contained (no .NET install needed).
+#   PLATFORMS="windows linux macos" (default: all) picks what to build, e.g. PLATFORMS=macos on a Mac.
+# macOS bundles are ad-hoc signed with `codesign` on a Mac, or `rcodesign` elsewhere (cargo install apple-codesign).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+PLATFORMS=${PLATFORMS:-"windows linux macos"}
+want() { [[ " $PLATFORMS " == *" $1 "* ]]; }
 VERSION=$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' src/Gregor.Desktop/Gregor.Desktop.csproj)
 OUT=dist
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -32,14 +34,16 @@ EOF
 }
 
 # --- Windows ---
+if want windows; then
 publish win-x64
 mkdir -p "$OUT/.pkg/win" && cp "$OUT/.build/win-x64/Gregor.exe" "$OUT/.pkg/win/"
 readme "Start: double-click Gregor.exe. Windows SmartScreen may say \"Windows protected your PC\" because the
 app isn't signed with a commercial certificate: click \"More info\" → \"Run anyway\"." > "$OUT/.pkg/win/Read me first.txt"
 (cd "$OUT/.pkg/win" && zip -qr "../../Gregor-$VERSION-windows-x64.zip" .)
+fi
 
 # --- macOS (.app bundles) ---
-for arch in arm64 x64; do
+want macos && for arch in arm64 x64; do
   publish "osx-$arch"
   app="$OUT/.pkg/mac-$arch/Gregor.app"
   mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -61,7 +65,9 @@ for arch in arm64 x64; do
   <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 EOF
-  if command -v rcodesign >/dev/null; then rcodesign sign "$app" >/dev/null 2>&1 && echo "macOS $arch: ad-hoc signed"; fi
+  if command -v codesign >/dev/null; then codesign --force --deep -s - "$app" && echo "macOS $arch: ad-hoc signed (codesign)"
+  elif command -v rcodesign >/dev/null; then rcodesign sign "$app" >/dev/null 2>&1 && echo "macOS $arch: ad-hoc signed (rcodesign)"
+  else echo "macOS $arch: NOT signed (no codesign/rcodesign)"; fi
   label=$([ "$arch" = arm64 ] && echo "Apple Silicon (M1 and newer)" || echo "Intel Macs")
   readme "This build is for $label.
 Start: unzip, drag Gregor.app to Applications, then right-click it → Open → Open (needed once, because the
@@ -72,6 +78,7 @@ app isn't notarized by Apple). If macOS says the app is damaged or can't be open
 done
 
 # --- Linux ---
+if want linux; then
 publish linux-x64
 mkdir -p "$OUT/.pkg/linux/gregor"
 cp "$OUT/.build/linux-x64/Gregor" "$OUT/.pkg/linux/gregor/gregor" && chmod +x "$OUT/.pkg/linux/gregor/gregor"
@@ -88,6 +95,7 @@ readme "Start: ./gregor (x64, glibc-based distributions). Optional: copy gregor 
 ~/.local/share/applications. Passwords go to GNOME Keyring/KWallet when secret-tool (libsecret-tools) is installed." \
   > "$OUT/.pkg/linux/gregor/Read me first.txt"
 tar -C "$OUT/.pkg/linux" -czf "$OUT/Gregor-$VERSION-linux-x64.tar.gz" gregor
+fi
 
 rm -rf "$OUT/.build" "$OUT/.pkg"
 ls -lh "$OUT"
