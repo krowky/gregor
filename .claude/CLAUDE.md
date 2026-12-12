@@ -1,0 +1,56 @@
+# Gregor: notes for Claude
+
+Gregor is the owner's personal Kafka browser: a cross-platform desktop app (Avalonia 12, .NET 10), inspired by KaDeck.
+The owner is a senior .NET/Angular/React developer based in Prague. User-facing docs: `README.md`.
+Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
+
+## Structure
+
+- `src/Gregor.Core`: all Kafka logic (browse, filter, decode, produce, groups, reset offsets, secrets). No UI, no HTTP.
+- `src/Gregor.Desktop`: Avalonia MVVM app (CommunityToolkit.Mvvm). Assembly name `Gregor`, so resources are `avares://Gregor/...`.
+- `src/Gregor.Api`: ASP.NET Core REST + SignalR over the same Core, for a future web UI. No auth yet.
+- `tests/Gregor.E2E`: end-to-end checks against the docker-compose cluster. Reseeds its own data.
+- `tests/Gregor.Screenshots`: renders every screen headlessly into `./screenshots`, and drives some flows and keys.
+
+## Rules that matter
+
+- ViewModels stay thin; anything a web client would also need belongs in Core.
+- Browsing must never commit offsets or join groups: manual `Assign()`, auto-commit off, throwaway group id.
+- Streaming is `IAsyncEnumerable<KafkaMessage>`; every call takes a `CancellationToken`.
+- Memory matters at 100k+ rows: `DecodedPayload` stores only the compact `Text` (pretty `Display` is computed on demand);
+  raw bytes are kept only for non-text payloads; the grid's collection is replaced in one step, never row by row.
+- Kafka offsets can have gaps: never rely on seeing offset `end-1` (see `MessageBrowser.ScanWindow`).
+- Reset offsets keeps all its safeguards (preview, active-group block, type-to-confirm, stale-preview refusal, audit log, undo).
+- The README is user-facing only: no build, test or release instructions there. Those go in `docs/`.
+
+## How to verify changes
+
+```bash
+docker compose up -d            # Kafka :9092 + Schema Registry :8081 (in a cloud sandbox, start dockerd first)
+dotnet build
+dotnet run --project tests/Gregor.E2E          # expect "N passed, 0 failed" (about 50)
+dotnet run --project tests/Gregor.Screenshots  # then look at the PNGs for UI changes
+```
+
+- Run E2E after any Core change. For UI changes, regenerate screenshots and actually look at them: column clipping,
+  fonts and overlays have all been caught that way.
+- Large-topic behaviour was tested with 1M messages (6 partitions, ~600 B JSON). Re-check performance-sensitive changes
+  the same way.
+- Set `AVALONIA_TELEMETRY_OPTOUT=1`. `GREGOR_CONFIG_DIR` points the app at a throwaway config folder, so you never
+  touch real saved connections.
+- Network needs: `api.nuget.org` for packages; Docker Hub (`registry-1.docker.io`, `auth.docker.io`,
+  `production.cloudflare.docker.com`) for the compose images.
+
+## Releases
+
+The owner publishes releases by running the **Release** workflow (`.github/workflows/release.yml`) from the Actions
+tab. Prepare a release by bumping `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj` and adding
+`docs/release-notes/vX.Y.Z.md`; the owner runs the workflow. The current version is 0.2.1.
+
+## Status and backlog
+
+- Not yet verified on real Windows or macOS hardware (built on Linux; the Linux build was run end to end).
+- Web UI planned in **React** (Vite, TypeScript, TanStack Query/Virtual, Monaco) on top of `Gregor.Api`, but only
+  after the owner has used the desktop app for a while. `Gregor.Api` needs auth and per-cluster permissions before it's
+  exposed beyond localhost.
+- Not yet built: editing Protobuf values, creating/deleting topics, ACLs, Kafka Connect.
