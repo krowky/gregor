@@ -11,6 +11,8 @@ public interface IDialogService
 {
     Task<ClusterConnection?> EditConnectionAsync(ClusterConnection? existing);
     Task<ProduceResult?> ProduceAsync(ProduceViewModel vm);
+    /// <returns>true when offsets were changed.</returns>
+    Task<bool> ResetOffsetsAsync(ResetOffsetsViewModel vm);
     Task CopyTextAsync(string text);
 }
 
@@ -30,6 +32,14 @@ public sealed class AvaloniaDialogService(Func<Window?> owner, Func<ConnectionEd
         var dialog = new ProduceDialog { DataContext = vm };
         vm.CloseRequested += result => dialog.Close(result);
         return owner() is { } w ? await dialog.ShowDialog<ProduceResult?>(w) : null;
+    }
+
+    public async Task<bool> ResetOffsetsAsync(ResetOffsetsViewModel vm)
+    {
+        var dialog = new ResetOffsetsDialog { DataContext = vm };
+        vm.CloseRequested += changed => dialog.Close(changed);
+        _ = vm.InitializeAsync();
+        return owner() is { } w && await dialog.ShowDialog<bool>(w);
     }
 
     public async Task CopyTextAsync(string text)

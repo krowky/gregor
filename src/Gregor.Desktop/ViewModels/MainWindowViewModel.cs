@@ -10,6 +10,8 @@ namespace Gregor.Desktop.ViewModels;
 /// The shell: cluster switcher, navigation, topic list, status bar. Pages (Messages, Consumer groups)
 /// are their own ViewModels. Thin by design — all Kafka logic lives in Gregor.Core.
 /// </summary>
+public sealed record ShortcutItem(string Keys, string Action);
+
 public partial class MainWindowViewModel : ObservableObject
 {
     private readonly IClusterConnectionStore _connections;
@@ -49,6 +51,42 @@ public partial class MainWindowViewModel : ObservableObject
     public bool IsMessagesPage => CurrentPage == Messages;
     public bool IsGroupsPage => CurrentPage == Groups;
     public bool HasConnections => Connections.Count > 0;
+
+    // Keyboard shortcuts cheat sheet (F1)
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Shortcuts))]
+    private string _modifierLabel = "Ctrl";
+    [ObservableProperty] private bool _isShortcutsOpen;
+
+    public IReadOnlyList<ShortcutItem> Shortcuts =>
+    [
+        new($"{ModifierLabel} K", "Search topics"),
+        new($"{ModifierLabel} F", "Edit the filter"),
+        new($"{ModifierLabel} Enter", "Browse"),
+        new("Esc", "Stop reading"),
+        new($"{ModifierLabel} L", "Load older"),
+        new($"{ModifierLabel} Shift C", "Copy the selected value"),
+        new($"{ModifierLabel} R", "Re-send the selected message"),
+        new($"{ModifierLabel} P", "Produce a new message"),
+        new($"{ModifierLabel} 1 / 2", "Topics / Consumer groups"),
+        new("F5", "Refresh"),
+        new("F1", "Show or hide this list"),
+    ];
+
+    [RelayCommand]
+    private void ToggleShortcuts() => IsShortcutsOpen = !IsShortcutsOpen;
+
+    /// <summary>F5: reload whatever the current page shows.</summary>
+    [RelayCommand]
+    private async Task RefreshAsync()
+    {
+        if (IsGroupsPage) await Groups.LoadAsync();
+        else
+        {
+            await LoadTopicsAsync();
+            if (Messages.BrowseCommand.CanExecute(null)) await Messages.BrowseCommand.ExecuteAsync(null);
+        }
+    }
 
     // Status bar
     [ObservableProperty] private string _connectionStatus = "Not connected";

@@ -13,7 +13,7 @@ public sealed record GroupListItem(ConsumerGroupDetails Details)
     public bool IsLagging => Details.TotalLag > 0;
 }
 
-public sealed partial class TopicLagSection(string topic, IReadOnlyList<ConsumerGroupLag> partitions, Action<TopicLagSection> browse) : ObservableObject
+public sealed partial class TopicLagSection(string topic, IReadOnlyList<ConsumerGroupLag> partitions, Action<TopicLagSection> browse, Func<TopicLagSection, Task> reset) : ObservableObject
 {
     public string Topic { get; } = topic;
     public IReadOnlyList<ConsumerGroupLag> Partitions { get; } = partitions;
@@ -23,9 +23,12 @@ public sealed partial class TopicLagSection(string topic, IReadOnlyList<Consumer
 
     [RelayCommand]
     private void BrowseUnconsumed() => browse(this);
+
+    [RelayCommand]
+    private Task ResetOffsetsAsync() => reset(this);
 }
 
-public partial class ConsumerGroupsViewModel(IClusterService clusters) : ObservableObject
+public partial class ConsumerGroupsViewModel(IClusterService clusters, Services.IDialogService dialogs) : ObservableObject
 {
     private ClusterConnection? _connection;
     private List<GroupListItem> _all = [];
@@ -76,7 +79,7 @@ public partial class ConsumerGroupsViewModel(IClusterService clusters) : Observa
         Sections.Clear();
         if (value is null) return;
         foreach (var g in value.Details.Partitions.GroupBy(p => p.Topic).OrderBy(g => g.Key))
-            Sections.Add(new TopicLagSection(g.Key, g.OrderBy(p => p.Partition).ToList(), OnBrowse));
+            Sections.Add(new TopicLagSection(g.Key, g.OrderBy(p => p.Partition).ToList(), OnBrowse, OnResetAsync));
     }
 
     [RelayCommand]
@@ -117,6 +120,16 @@ public partial class ConsumerGroupsViewModel(IClusterService clusters) : Observa
         Groups.Clear();
         foreach (var g in _all.Where(g => g.GroupId.Contains(Search, StringComparison.OrdinalIgnoreCase))) Groups.Add(g);
         if (selected is not null && Groups.Contains(selected)) SelectedGroup = selected;
+    }
+
+    private async Task OnResetAsync(TopicLagSection section)
+    {
+        if (_connection is null || SelectedGroup is null) return;
+        IEnumerable<int> partitions;
+        try { partitions = (await clusters.GetPartitionsAsync(_connection.Id, section.Topic)).Select(p => p.Partition); }
+        catch { partitions = section.Partitions.Select(p => p.Partition); }
+        var changed = await dialogs.ResetOffsetsAsync(new ResetOffsetsViewModel(clusters, _connection, SelectedGroup.GroupId, section.Topic, partitions));
+        if (changed) await LoadAsync();
     }
 
     private void OnBrowse(TopicLagSection section)

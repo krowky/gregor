@@ -52,7 +52,7 @@
           <TextBox Classes="mono" Text="{Binding HeadersText}" AcceptsReturn="True" Height="70" VerticalContentAlignment="Top" AutomationProperties.Name="Headers" />
         </StackPanel>
         <TextBlock DockPanel.Dock="Bottom" Classes="error" Text="{Binding ValueError}" IsVisible="{Binding HasValueError}" Margin="0,6,0,0" />
-        <Border DockPanel.Dock="Bottom" Classes="chip warning" CornerRadius="8" Padding="10,8" Margin="0,8,0,0" IsVisible="{Binding IsRawValue}">
+        <Border DockPanel.Dock="Bottom" Classes="chip warning" CornerRadius="8" Padding="10,8" Margin="0,8,0,0" IsVisible="{Binding HasNote}">
           <TextBlock Text="{Binding RawNote}" TextWrapping="Wrap" FontWeight="Normal" />
         </Border>
         <DockPanel>

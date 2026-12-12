@@ -93,8 +93,10 @@
               <DataTemplate x:DataType="vm:TopicLagSection">
                 <StackPanel Spacing="8" Margin="0,0,0,20">
                   <DockPanel>
-                    <Button DockPanel.Dock="Right" Classes="primary" Content="Browse unconsumed" Command="{Binding BrowseUnconsumedCommand}"
-                            IsEnabled="{Binding IsLagging}" />
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8">
+                      <Button Classes="danger" Content="Reset offsets…" Command="{Binding ResetOffsetsCommand}" />
+                      <Button Classes="primary" Content="Browse unconsumed" Command="{Binding BrowseUnconsumedCommand}" IsEnabled="{Binding IsLagging}" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="10">
                       <TextBlock Classes="eyebrow" Text="LAG BY PARTITION ·" VerticalAlignment="Center" />
                       <TextBlock Classes="mono" Text="{Binding Topic}" FontWeight="Medium" VerticalAlignment="Center" />

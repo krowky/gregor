@@ -120,6 +120,57 @@ foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     Console.WriteLine(sent is not null ? $"  re-send via dialog OK → {sent.Topic} p{sent.Partition}@{sent.Offset}" : $"  re-send FAILED: {pvm.Error}");
     pd.Close();
 
+    // v2: Protobuf topic
+    var proto = vm.Topics.First(x => x.Name.StartsWith("shipments-proto"));
+    vm.SelectedTopic = proto;
+    Pump(() => !m.IsBrowsing && m.Messages.Count > 0 && m.Messages.All(x => x.Topic == proto.Name));
+    m.SelectedMessage = m.Messages.First(x => x.Key.Display == "sh-2");
+    Shot(win, $"10-protobuf-{t}");
+
+    // v2: keyboard — Ctrl/Cmd+K focuses topic search, F1 opens the cheat sheet, Esc closes it
+    win.KeyPress(Avalonia.Input.Key.K, Avalonia.Input.RawInputModifiers.Control, Avalonia.Input.PhysicalKey.K, "k");
+    Pump(() => false, 200);
+    var focused = (win.FocusManager?.GetFocusedElement() as Control)?.Name;
+    win.KeyPress(Avalonia.Input.Key.F1, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.F1, null);
+    Pump(() => vm.IsShortcutsOpen, 2000);
+    Shot(win, $"11-shortcuts-{t}");
+    win.KeyPress(Avalonia.Input.Key.Escape, Avalonia.Input.RawInputModifiers.None, Avalonia.Input.PhysicalKey.Escape, null);
+    Pump(() => !vm.IsShortcutsOpen, 2000);
+    Console.WriteLine($"  keyboard: Ctrl+K focused '{focused}', F1/Esc overlay closed={!vm.IsShortcutsOpen}");
+
+    // v2: reset offsets dialog (preview, then apply + undo)
+    var rvm = new ResetOffsetsViewModel(App.Services.GetRequiredService<IClusterService>(), conn, "billing-service", "orders", [0, 1, 2]);
+    var rd = new ResetOffsetsDialog { DataContext = rvm, Width = 760, Height = 720 };
+    rd.Show();
+    _ = rvm.InitializeAsync();
+    Pump(() => rvm.Preview is not null && !rvm.IsLoading);
+    rvm.Strategy = ResetStrategy.ShiftBy; rvm.ShiftText = "-10";
+    Pump(() => false, 600); Pump(() => !rvm.IsLoading && rvm.Rows.Count == 3 && rvm.Rows.Any(r => r.Delta == 10));
+    rvm.ConfirmText = "billing-service";
+    Shot(rd, $"12-reset-preview-{t}");
+    rvm.ApplyCommand.Execute(null);
+    Pump(() => rvm.IsDone || rvm.Error is not null);
+    Shot(rd, $"13-reset-done-{t}");
+    rvm.UndoCommand.Execute(null);
+    Pump(() => !rvm.CanUndo || rvm.Error is not null);
+    Console.WriteLine($"  reset: done={rvm.IsDone}, undo ok={!rvm.CanUndo}, error={rvm.Error}");
+    rd.Close();
+
+    // v2: editing an Avro value
+    var avroEdit = new ProduceViewModel(App.Services.GetRequiredService<IMessageProducer>(), App.Services.GetRequiredService<IMessageFilterFactory>(), conn, avro.Name);
+    vm.SelectedTopic = avro;
+    Pump(() => !m.IsBrowsing && m.Messages.Count > 0 && m.Messages.All(x => x.Topic == avro.Name));
+    avroEdit.LoadFrom(m.Messages.First(x => x.Value.Format == PayloadFormat.Avro && x.Value.Text.Contains("CZK")));
+    avroEdit.Value = avroEdit.Value!.Replace("\"CZK\"", "\"USD\"");
+    var ed = new ProduceDialog { DataContext = avroEdit, Width = 640, Height = 680 };
+    ed.Show();
+    avroEdit.ReviewCommand.Execute(null);
+    avroEdit.SendCommand.Execute(null);
+    Pump(() => avroEdit.Error is not null, 10000);
+    Shot(ed, $"14-avro-edit-error-{t}");
+    Console.WriteLine($"  avro edit error: {avroEdit.Error}");
+    ed.Close();
+
     var avroResend = new ProduceViewModel(App.Services.GetRequiredService<IMessageProducer>(), App.Services.GetRequiredService<IMessageFilterFactory>(), conn, avro.Name);
     avroResend.LoadFrom(jsonMsg);
     var pd2 = new ProduceDialog { DataContext = avroResend, Width = 640, Height = 680 };

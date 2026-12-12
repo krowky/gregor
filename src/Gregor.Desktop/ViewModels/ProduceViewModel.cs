@@ -14,6 +14,9 @@ public partial class ProduceViewModel : ObservableObject
     private readonly IMessageProducer _producer;
     private readonly ClusterConnection _connection;
     private byte[]? _rawValue;
+    private byte[]? _originalSchemaBytes;
+    private string? _originalSchemaText;
+    private int? _schemaId;
 
     public ProduceViewModel(IMessageProducer producer, IMessageFilterFactory _, ClusterConnection connection, string topic)
     {
@@ -46,9 +49,11 @@ public partial class ProduceViewModel : ObservableObject
     public bool HasValueError => ValueError is not null;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsValueEditable))]
+    [NotifyPropertyChangedFor(nameof(IsValueEditable), nameof(HasNote))]
     private string? _rawNote;
     public bool IsRawValue => _rawValue is not null;
+    public bool HasNote => RawNote is not null;
+    private bool IsSchemaEdited => _schemaId is not null && Value != _originalSchemaText;
     public bool IsValueEditable => _rawValue is null;
 
     [ObservableProperty]
@@ -67,13 +72,22 @@ public partial class ProduceViewModel : ObservableObject
         Key = m.Key.Format == PayloadFormat.Empty ? null : m.Key.Display;
         HeadersText = string.Join(Environment.NewLine, m.Headers.Select(h => $"{h.Key}: {h.Value}"));
 
-        if (m.Value.Format is PayloadFormat.Avro or PayloadFormat.Protobuf or PayloadFormat.SchemaRegistry or PayloadFormat.Binary or PayloadFormat.JsonSchema)
+        if (m.Value.Format is PayloadFormat.Avro or PayloadFormat.JsonSchema && m.Value.SchemaId is int id)
+        {
+            // Editable: changed JSON is re-encoded with the same registry schema; unchanged is sent byte-for-byte.
+            _schemaId = id;
+            _originalSchemaBytes = m.RawValue;
+            Value = _originalSchemaText = m.Value.Display;
+            RawNote = $"{(m.Value.Format == PayloadFormat.Avro ? "Avro" : "JSON Schema")} value (schema {id}). "
+                    + "Edits are encoded with the same schema; if you don't change it, the original bytes are sent.";
+        }
+        else if (m.Value.Format is PayloadFormat.Protobuf or PayloadFormat.SchemaRegistry or PayloadFormat.Binary)
         {
             _rawValue = m.RawValue;
             Value = m.Value.Display;
             RawNote = m.Value.Format == PayloadFormat.Binary
                 ? "Binary value: it will be re-sent byte-for-byte."
-                : $"{m.Value.Format} value (schema {m.Value.SchemaId}): it will be re-sent byte-for-byte. Editing schema-encoded values comes in a later version.";
+                : $"{m.Value.Format} value (schema {m.Value.SchemaId}): it will be re-sent byte-for-byte. Editing Protobuf values isn't supported.";
             ValueError = null;
         }
         else
@@ -104,7 +118,9 @@ public partial class ProduceViewModel : ObservableObject
             $"Partition: {(Partition is int p ? p.ToString() : "chosen by key")}\n" +
             $"Key: {(string.IsNullOrEmpty(Key) ? "(none)" : Key)}\n" +
             $"Headers: {(headers.Count == 0 ? "(none)" : string.Join(", ", headers.Select(h => $"{h.Key}={h.Value}")))}\n" +
-            $"Value: {(IsRawValue ? $"{_rawValue!.Length:N0} bytes, unchanged" : $"{(Value ?? "").Length:N0} characters")}";
+            $"Value: {(IsRawValue ? $"{_rawValue!.Length:N0} bytes, unchanged"
+                : _schemaId is int sid ? (IsSchemaEdited ? $"edited, encoded with schema {sid}" : $"unchanged, original bytes (schema {sid})")
+                : $"{(Value ?? "").Length:N0} characters")}";
         IsReviewing = true;
     }
 
@@ -119,9 +135,17 @@ public partial class ProduceViewModel : ObservableObject
         try
         {
             var request = new ProduceRequest(_connection.Id, Topic.Trim(), string.IsNullOrEmpty(Key) ? null : Key,
-                IsRawValue ? null : Value, ParseHeaders(), Partition) { RawValue = _rawValue };
+                IsRawValue ? null : Value, ParseHeaders(), Partition)
+            {
+                RawValue = _rawValue ?? (_schemaId is not null && !IsSchemaEdited ? _originalSchemaBytes : null),
+                ValueSchemaId = IsSchemaEdited ? _schemaId : null,
+            };
             var result = await _producer.ProduceAsync(request);
             CloseRequested?.Invoke(result);
+        }
+        catch (FormatException ex)
+        {
+            Error = $"The value doesn't fit the schema: {ex.Message} Go back to fix it.";
         }
         catch (Exception ex)
         {

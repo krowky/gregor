@@ -1,0 +1,107 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:Gregor.Desktop.ViewModels"
+        xmlns:core="using:Gregor.Core"
+        x:Class="Gregor.Desktop.Views.ResetOffsetsDialog"
+        x:DataType="vm:ResetOffsetsViewModel"
+        Title="Reset offsets" Width="760" Height="720" MinHeight="560"
+        WindowStartupLocation="CenterOwner">
+
+  <DockPanel>
+    <!-- Footer -->
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource G.Bar}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0" Padding="24,14">
+      <Panel>
+        <DockPanel IsVisible="{Binding IsEditing}">
+          <Button DockPanel.Dock="Left" Content="Cancel" Command="{Binding CloseCommand}" IsCancel="True" />
+          <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
+            <TextBox Width="260" Classes="mono" Text="{Binding ConfirmText}" Watermark="{Binding GroupId, StringFormat='Type {0} to confirm'}"
+                     AutomationProperties.Name="Type the group name to confirm" />
+            <Button Classes="danger" Content="Reset offsets" Command="{Binding ApplyCommand}" />
+          </StackPanel>
+        </DockPanel>
+        <DockPanel IsVisible="{Binding IsDone}">
+          <Button DockPanel.Dock="Left" Classes="danger" Content="Undo" Command="{Binding UndoCommand}" IsVisible="{Binding CanUndo}" />
+          <Button Classes="primary" Content="Done" Command="{Binding CloseCommand}" HorizontalAlignment="Right" />
+        </DockPanel>
+      </Panel>
+    </Border>
+
+    <!-- Header -->
+    <StackPanel DockPanel.Dock="Top" Margin="24,20,24,0" Spacing="6">
+      <TextBlock Classes="h1" Text="Reset offsets" />
+      <TextBlock Classes="secondary" TextWrapping="Wrap">
+        <Run Text="Group " /><Run Text="{Binding GroupId}" FontFamily="{StaticResource G.Mono}" FontWeight="SemiBold" /><Run Text=" on topic " /><Run Text="{Binding Topic}" FontFamily="{StaticResource G.Mono}" FontWeight="SemiBold" /><Run Text=" · " /><Run Text="{Binding ClusterName}" /><Run Text=" · " /><Run Text="{Binding StateText}" />
+      </TextBlock>
+    </StackPanel>
+
+    <StackPanel Margin="24,16" Spacing="14">
+      <!-- Strategy -->
+      <WrapPanel ItemSpacing="10" LineSpacing="10" IsVisible="{Binding IsEditing}">
+        <Border Classes="segmented" AutomationProperties.Name="Reset to">
+          <StackPanel Orientation="Horizontal" Spacing="2">
+            <ToggleButton Content="Earliest" IsChecked="{Binding Strategy, Converter={StaticResource EnumEquals}, ConverterParameter=Earliest}" />
+            <ToggleButton Content="Latest" IsChecked="{Binding Strategy, Converter={StaticResource EnumEquals}, ConverterParameter=Latest}" />
+            <ToggleButton Content="Offset" IsChecked="{Binding Strategy, Converter={StaticResource EnumEquals}, ConverterParameter=ToOffset}" />
+            <ToggleButton Content="Time" IsChecked="{Binding Strategy, Converter={StaticResource EnumEquals}, ConverterParameter=ToTimestamp}" />
+            <ToggleButton Content="Shift by" IsChecked="{Binding Strategy, Converter={StaticResource EnumEquals}, ConverterParameter=ShiftBy}" />
+          </StackPanel>
+        </Border>
+        <TextBox Classes="mono" Width="110" Text="{Binding OffsetText}" IsVisible="{Binding IsOffset}" Watermark="Offset" AutomationProperties.Name="Offset" />
+        <TextBox Classes="mono" Width="170" Text="{Binding TimeText}" IsVisible="{Binding IsTime}" Watermark="yyyy-MM-dd HH:mm" ToolTip.Tip="UTC" AutomationProperties.Name="Time (UTC)" />
+        <TextBox Classes="mono" Width="110" Text="{Binding ShiftText}" IsVisible="{Binding IsShift}" Watermark="-100" ToolTip.Tip="Negative re-processes, positive skips" AutomationProperties.Name="Shift by" />
+        <ComboBox ItemsSource="{Binding PartitionOptions}" SelectedIndex="{Binding SelectedPartitionIndex}" MinWidth="150" AutomationProperties.Name="Partitions" />
+        <ProgressBar IsIndeterminate="True" Width="60" IsVisible="{Binding IsLoading}" VerticalAlignment="Center" />
+      </WrapPanel>
+
+      <!-- Blocker / result / error -->
+      <Border Classes="chip warning" CornerRadius="10" Padding="14,12" IsVisible="{Binding HasBlocker}">
+        <TextBlock Text="{Binding Blocker}" TextWrapping="Wrap" FontWeight="Normal" />
+      </Border>
+      <Border Classes="chip accent" CornerRadius="10" Padding="14,12" IsVisible="{Binding IsDone}">
+        <TextBlock Text="{Binding DoneText}" TextWrapping="Wrap" FontWeight="Normal" />
+      </Border>
+      <TextBlock Classes="error" Text="{Binding Error}" TextWrapping="Wrap" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+
+      <!-- Preview -->
+      <StackPanel Spacing="8">
+        <DockPanel>
+          <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="12" Text="Nothing changes until you confirm." IsVisible="{Binding IsEditing}" />
+          <TextBlock Classes="eyebrow" Text="{Binding PreviewTitle}" />
+        </DockPanel>
+        <Border Classes="card">
+          <StackPanel>
+            <Grid ColumnDefinitions="90,*,*,*,*" Margin="14,0">
+              <TextBlock Grid.Column="0" Classes="eyebrow" Text="PARTITION" Margin="0,10" />
+              <TextBlock Grid.Column="1" Classes="eyebrow" Text="COMMITTED NOW" HorizontalAlignment="Right" Margin="0,10" />
+              <TextBlock Grid.Column="2" Classes="eyebrow" Text="NEW OFFSET" HorizontalAlignment="Right" Margin="0,10" />
+              <TextBlock Grid.Column="3" Classes="eyebrow" Text="LAG BEFORE → AFTER" HorizontalAlignment="Right" Margin="0,10" />
+              <TextBlock Grid.Column="4" Classes="eyebrow" Text="EFFECT" HorizontalAlignment="Right" Margin="0,10" />
+            </Grid>
+            <ItemsControl ItemsSource="{Binding Rows}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="core:ResetPreviewRow">
+                  <Border BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0">
+                    <Grid ColumnDefinitions="90,*,*,*,*" Margin="14,0" MinHeight="40">
+                      <TextBlock Grid.Column="0" Classes="mono" Text="{Binding Partition}" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Classes="mono secondary" Text="{Binding Current, StringFormat='{}{0:N0}'}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="2" Classes="mono" FontWeight="SemiBold" Text="{Binding New, StringFormat='{}{0:N0}'}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="3" Classes="mono secondary" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Run Text="{Binding LagBefore, StringFormat='{}{0:N0}'}" /><Run Text=" → " /><Run Text="{Binding LagAfter, StringFormat='{}{0:N0}'}" />
+                      </TextBlock>
+                      <TextBlock Grid.Column="4" Classes="mono" Text="{Binding Delta, StringFormat='{}{0:+#,0;−#,0;0}'}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                 Foreground="{DynamicResource G.Warning}" IsVisible="{Binding Changes}" />
+                      <TextBlock Grid.Column="4" Classes="mono muted" Text="no change" HorizontalAlignment="Right" VerticalAlignment="Center" IsVisible="{Binding !Changes}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+        <TextBlock Classes="secondary" Text="{Binding SummaryText}" TextWrapping="Wrap" />
+        <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                   Text="Effect: + means messages the group will process again, − means messages it will skip. Kafka only allows this while the group has no active members. Every reset is written to an audit log with the previous offsets." />
+      </StackPanel>
+    </StackPanel>
+  </DockPanel>
+</Window>
