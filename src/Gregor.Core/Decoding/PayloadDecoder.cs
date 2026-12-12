@@ -39,7 +39,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
     {
         if (bytes.IsEmpty) return new DecodedPayload(PayloadFormat.Empty, "");
 
-        if (bytes.Length > 5 && bytes[0] == 0)
+        if (bytes.Length >= 5 && bytes[0] == 0) // magic byte and schema id; the body can be empty (e.g. an Avro record without fields)
         {
             var schemaId = BinaryPrimitives.ReadInt32BigEndian(bytes.Slice(1, 4));
             var body = bytes[5..];

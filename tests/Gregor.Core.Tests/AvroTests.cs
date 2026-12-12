@@ -59,6 +59,116 @@ public class AvroTests
             Assert.True(JsonNode.DeepEquals(JsonNode.Parse(json), JsonNode.Parse(decoded.Text)), $"{json}\n{decoded.Text}");
         }, iter: 3_000);
 
+    /// <summary>Edits that don't fit the Order schema, and the field the error must name.</summary>
+    private static readonly (string Field, Action<JsonObject> Break)[] Breaks =
+    [
+        ("id", o => o["id"] = "abc"),
+        ("id", o => o["id"] = null),
+        ("id", o => o.Remove("id")),
+        ("qty", o => o["qty"] = 1.5),
+        ("qty", o => o["qty"] = 3_000_000_000L),
+        ("price", o => o["price"] = "cheap"),
+        ("paid", o => o["paid"] = 1),
+        ("note", o => o["note"] = 5),
+        ("tags", o => o["tags"] = "a"),
+        ("tags[0]", o => o["tags"] = new JsonArray(1)),
+        ("counts", o => o["counts"] = new JsonArray()),
+        ("counts.k", o => o["counts"] = new JsonObject { ["k"] = "x" }),
+        ("status", o => o["status"] = "LOST"),
+        ("status", o => o["status"] = 3),
+        ("blob", o => o["blob"] = 5),
+        ("blob", o => o["blob"] = "not base64!"),
+        ("extra", o => o["extra"] = 1),
+    ];
+
+    [Fact]
+    public void An_edit_that_does_not_fit_the_schema_is_refused_saying_where()
+        => Gen.Select(OrderGen(2), Gen.Int[0, Breaks.Length - 1], Gen.Int[0, 2], (order, b, depth) => (order, b, depth)).Sample(t =>
+        {
+            var (order, b, depth) = t;
+            // Break the order at the given depth along "next" (or the deepest there is).
+            var target = order;
+            var path = "value";
+            for (var i = 0; i < depth && target["next"] is JsonObject next; i++) { target = next; path += ".next"; }
+            Breaks[b].Break(target);
+            var error = Assert.Throws<FormatException>(() => NewDecoder().EncodeForSchema(1, order.ToJsonString()));
+            Assert.StartsWith($"{path}.{Breaks[b].Field} ", error.Message);
+        }, iter: 2_000, print: t => $"{Breaks[t.b].Field} at depth {t.depth}: {t.order.ToJsonString()}");
+
+    [Theory]
+    [InlineData("5")]
+    [InlineData("\"!!\"")]
+    [InlineData("\"AAAA\"")] // 3 bytes
+    [InlineData("null")]
+    public void A_fixed_value_of_the_wrong_size_or_kind_is_refused_saying_where(string h)
+    {
+        const string schema = """{"type":"record","name":"F","fields":[{"name":"h","type":{"type":"fixed","name":"H","size":2}}]}""";
+        var decoder = new PayloadDecoder(TestSupport.Registry((9, schema, SchemaType.Avro)));
+        var error = Assert.Throws<FormatException>(() => decoder.EncodeForSchema(9, $$"""{"h":{{h}}}"""));
+        Assert.Equal("value.h must be 2 bytes (base64).", error.Message);
+        Assert.Equal(TestSupport.Frame(9, [0xAB, 0xCD]), decoder.EncodeForSchema(9, """{"h":"q80="}"""));
+    }
+
+    [Theory]
+    [InlineData("\"2026-12-12T10:00:00.000Z\"", "\"2026-12-12\"", "\"12.30\"")]
+    [InlineData("1797069600000", "\"2026-12-12T00:00:00Z\"", "12.3")]          // a timestamp as epoch millis, a decimal as a number
+    [InlineData("\"2026-12-12T11:00:00+01:00\"", "\"2026-12-12\"", "\"12.3\"")] // another zone, the same instant
+    public void Logical_values_are_accepted_in_every_form_the_decoder_or_a_person_writes(string ts, string date, string dec)
+        => AssertLogicalForms(ts, date, dec, "12.30");
+
+    [Theory]
+    [InlineData("12345678.99")] // all 10 digits of the precision
+    [InlineData("-12345678.99")]
+    [InlineData("0.05")]
+    [InlineData("-0")]
+    public void A_decimal_that_fits_the_precision_is_kept(string dec)
+        => AssertLogicalForms("\"2026-12-12T10:00:00.000Z\"", "\"2026-12-12\"", dec, dec == "-0" ? "0.00" : dec);
+
+    private static void AssertLogicalForms(string ts, string date, string dec, string canonicalDec)
+    {
+        const string schema = """
+            {"type":"record","name":"L","fields":[
+              {"name":"ts","type":{"type":"long","logicalType":"timestamp-millis"}},
+              {"name":"d","type":{"type":"int","logicalType":"date"}},
+              {"name":"u","type":{"type":"string","logicalType":"uuid"}},
+              {"name":"dec","type":{"type":"bytes","logicalType":"decimal","precision":10,"scale":2}}]}
+            """;
+        var decoder = new PayloadDecoder(TestSupport.Registry((10, schema, SchemaType.Avro)));
+        const string uuid = "\"6f9619ff-8b86-d011-b42d-00c04fc964ff\"";
+        var bytes = decoder.EncodeForSchema(10, $$"""{"ts":{{ts}},"d":{{date}},"u":{{uuid}},"dec":{{dec}}}""");
+        var canonical = decoder.EncodeForSchema(10, $$"""{"ts":"2026-12-12T10:00:00.000Z","d":"2026-12-12","u":{{uuid}},"dec":"{{canonicalDec}}"}""");
+        Assert.Equal(canonical, bytes);
+        // And what is shown encodes back to the same bytes.
+        Assert.Equal(canonical, decoder.EncodeForSchema(10, decoder.Decode(canonical).Text));
+        Assert.Contains($"\"dec\":\"{canonicalDec}\"", decoder.Decode(canonical).Text);
+    }
+
+    [Theory]
+    [InlineData("ts", "\"yesterday\"", "timestamp-millis")]
+    [InlineData("u", "\"not-a-uuid\"", "uuid")]
+    [InlineData("dec", "\"twelve\"", "decimal")]
+    [InlineData("d", "5", "date")]
+    [InlineData("dec", "12.345", "decimal")]
+    [InlineData("dec", "\"123456789.5\"", "decimal")]
+    public void A_logical_value_that_does_not_parse_is_refused_saying_where(string field, string json, string type)
+    {
+        const string schema = """
+            {"type":"record","name":"L","fields":[
+              {"name":"ts","type":["null",{"type":"long","logicalType":"timestamp-millis"}]},
+              {"name":"d","type":["null",{"type":"int","logicalType":"date"}]},
+              {"name":"u","type":["null",{"type":"string","logicalType":"uuid"}]},
+              {"name":"dec","type":["null",{"type":"bytes","logicalType":"decimal","precision":10,"scale":2}]}]}
+            """;
+        var decoder = new PayloadDecoder(TestSupport.Registry((11, schema, SchemaType.Avro)));
+        var error = Assert.Throws<FormatException>(() => decoder.EncodeForSchema(11, $$"""{"{{field}}":{{json}}}"""));
+        Assert.Equal(json switch
+        {
+            "12.345" => "value.dec can have at most 2 decimal places.",
+            "\"123456789.5\"" => "value.dec can have at most 8 digits before the decimal point.", // precision 10, scale 2
+            _ => $"value.{field} must be a valid {type}.",
+        }, error.Message);
+    }
+
     /// <summary>Orders linked through "next", <paramref name="depth"/> deep, every field empty.</summary>
     private static byte[] Chain(int depth)
     {
@@ -85,6 +195,39 @@ public class AvroTests
         // ~1 MB, the default Kafka message size limit: 60,000 levels.
         var decoded = NewDecoder().Decode(TestSupport.Frame(1, Chain(60_000)));
         Assert.Equal(PayloadFormat.SchemaRegistry, decoded.Format);
+    }
+
+    // Each schema recurses through one kind of value only, so every kind's own depth check is needed.
+    [Theory]
+    [InlineData("""{"type":"record","name":"A","fields":[{"name":"c","type":{"type":"array","items":"A"}}]}""", "array")]
+    [InlineData("""{"type":"record","name":"M","fields":[{"name":"c","type":{"type":"map","values":"M"}}]}""", "map")]
+    [InlineData("""{"type":"record","name":"U","fields":[{"name":"c","type":["null","U"]}]}""", "union")]
+    public void Deep_nesting_through_any_kind_of_value_is_refused(string schema, string kind)
+    {
+        const int depth = 60_000;
+        var body = new List<byte>();
+        for (var i = 0; i < depth; i++)
+            body.AddRange(kind switch { "array" => [2], "map" => [2, 0], _ => [2] }); // one item (a map entry has key ""), or union branch 1
+        body.Add(0); // the innermost: an empty array or map, or null
+        if (kind != "union") body.AddRange(Enumerable.Repeat((byte)0, depth)); // each level's closing block count
+        var decoded = new PayloadDecoder(TestSupport.Registry((1, schema, SchemaType.Avro))).Decode(TestSupport.Frame(1, [.. body]));
+        Assert.Equal(PayloadFormat.SchemaRegistry, decoded.Format);
+    }
+
+    // A string or the closing block count of an array or map can end exactly at the end of the message; that is valid.
+    [Theory]
+    [InlineData("""{"type":"array","items":"int"}""", new byte[] { 6, 2, 4, 6, 0 }, "[1,2,3]")]
+    [InlineData("""{"type":"array","items":"int"}""", new byte[] { 0 }, "[]")]
+    [InlineData("""{"type":"map","values":"int"}""", new byte[] { 2, 2, (byte)'a', 2, 0 }, """{"a":1}""")]
+    [InlineData("""{"type":"map","values":"string"}""", new byte[] { 2, 2, (byte)'a', 4, (byte)'h', (byte)'i', 0 }, """{"a":"hi"}""")]
+    [InlineData("""{"type":"string"}""", new byte[] { 4, (byte)'h', (byte)'i' }, "\"hi\"")]
+    [InlineData("""{"type":"record","name":"Nothing","fields":[]}""", new byte[0], "{}")] // a message of just the 5-byte header
+    [InlineData("""{"type":"bytes"}""", new byte[] { 2, 0x41 }, "\"QQ==\"")]
+    public void Values_that_end_exactly_at_the_end_of_the_message_decode(string schema, byte[] body, string expected)
+    {
+        var decoded = new PayloadDecoder(TestSupport.Registry((1, schema, SchemaType.Avro))).Decode(TestSupport.Frame(1, body));
+        Assert.Equal(PayloadFormat.Avro, decoded.Format);
+        Assert.Equal(expected, decoded.Text);
     }
 
     [Theory]

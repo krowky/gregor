@@ -76,5 +76,30 @@ internal sealed class ProtoWriter
         return Bytes(field, inner.ToArray());
     }
 
+    public ProtoWriter Fixed32(int field, uint v)
+    {
+        Tag(field, 5);
+        Span<byte> b = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b, v);
+        _bytes.AddRange(b);
+        return this;
+    }
+
+    public ProtoWriter Fixed64(int field, ulong v)
+    {
+        Tag(field, 1);
+        Span<byte> b = stackalloc byte[8];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(b, v);
+        _bytes.AddRange(b);
+        return this;
+    }
+
+    public ProtoWriter PackedVarints(int field, IEnumerable<ulong> values)
+    {
+        var inner = new ProtoWriter();
+        foreach (var v in values) inner.Varint(v);
+        return Bytes(field, inner.ToArray());
+    }
+
     public static ulong ZigZag(long v) => (ulong)((v << 1) ^ (v >> 63));
 }

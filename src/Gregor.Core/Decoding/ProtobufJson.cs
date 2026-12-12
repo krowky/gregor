@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Confluent.SchemaRegistry;
@@ -160,7 +161,10 @@ internal sealed class ProtobufSchema
             if (field is not null && IsMap(field))
             {
                 w.WriteStartObject();
-                foreach (var entry in list.OfType<KeyValuePair<string, object?>>())
+                // A key can repeat on the wire; as for any map, the last value wins (and JSON can't hold a key twice).
+                var entries = new Dictionary<string, object?>();
+                foreach (var entry in list.OfType<KeyValuePair<string, object?>>()) entries[entry.Key] = entry.Value;
+                foreach (var entry in entries)
                 {
                     w.WritePropertyName(entry.Key);
                     WriteValue(w, entry.Value);
@@ -221,7 +225,16 @@ internal sealed class ProtobufSchema
     private KeyValuePair<string, object?> MapEntry(DescriptorProto entry, byte[] data, int depth)
     {
         using var doc = JsonDocument.Parse(MessageJson(entry, data, depth));
-        var key = doc.RootElement.TryGetProperty("key", out var k) ? k.ToString() : "";
+        // As in proto3 JSON: a bool key is "true"/"false" (JsonElement.ToString would give "True"), and a key left
+        // off the wire is its type's default.
+        var key = doc.RootElement.TryGetProperty("key", out var k)
+            ? k.ValueKind switch { JsonValueKind.True => "true", JsonValueKind.False => "false", _ => k.ToString() }
+            : entry.Fields.FirstOrDefault(f => f.Number == 1)?.type switch
+            {
+                FieldDescriptorProto.Type.TypeString => "",
+                FieldDescriptorProto.Type.TypeBool => "false",
+                _ => "0",
+            };
         object? value = doc.RootElement.TryGetProperty("value", out var v) ? new RawJson(v.GetRawText()) : null;
         return new(key, value);
     }
@@ -231,7 +244,7 @@ internal sealed class ProtobufSchema
         using var doc = JsonDocument.Parse(MessageJson(type, data, depth));
         var seconds = doc.RootElement.TryGetProperty("seconds", out var s) ? s.GetInt64() : 0;
         var nanos = doc.RootElement.TryGetProperty("nanos", out var n) ? n.GetInt32() : 0;
-        return DateTimeOffset.FromUnixTimeSeconds(seconds).AddTicks(nanos / 100).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+        return DateTimeOffset.FromUnixTimeSeconds(seconds).AddTicks(nanos / 100).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
     }
 
     private object? Scalar(FieldDescriptorProto? field, ulong raw) => field?.type switch
@@ -246,18 +259,19 @@ internal sealed class ProtobufSchema
         _ => (long)raw,
     };
 
+    // Each arm is boxed on its own: unboxed, the switch's type would be double and 64-bit integers would lose precision.
     private static object Fixed64(FieldDescriptorProto? field, ulong raw) => field?.type switch
     {
-        FieldDescriptorProto.Type.TypeDouble => BitConverter.UInt64BitsToDouble(raw),
-        FieldDescriptorProto.Type.TypeSfixed64 => (long)raw,
-        _ => raw,
+        FieldDescriptorProto.Type.TypeDouble => (object)BitConverter.UInt64BitsToDouble(raw),
+        FieldDescriptorProto.Type.TypeSfixed64 => (object)(long)raw,
+        _ => (object)raw,
     };
 
     private static object Fixed32(FieldDescriptorProto? field, uint raw) => field?.type switch
     {
-        FieldDescriptorProto.Type.TypeFloat => (double)BitConverter.UInt32BitsToSingle(raw),
-        FieldDescriptorProto.Type.TypeSfixed32 => (long)(int)raw,
-        _ => (long)raw,
+        FieldDescriptorProto.Type.TypeFloat => (object)(double)BitConverter.UInt32BitsToSingle(raw),
+        FieldDescriptorProto.Type.TypeSfixed32 => (object)(long)(int)raw,
+        _ => (object)(long)raw,
     };
 
     private object EnumName(string typeName, int value)
@@ -275,7 +289,8 @@ internal sealed class ProtobufSchema
             case RawJson raw: w.WriteRawValue(raw.Json); break;
             case string s: w.WriteStringValue(s); break;
             case bool b: w.WriteBooleanValue(b); break;
-            case double d: w.WriteNumberValue(d); break;
+            case double d when double.IsFinite(d): w.WriteNumberValue(d); break;
+            case double d: w.WriteStringValue(double.IsNaN(d) ? "NaN" : d > 0 ? "Infinity" : "-Infinity"); break; // as in proto3 JSON
             // JSON numbers lose precision above 2^53; write those as strings (as proto3 JSON does for 64-bit ints).
             // Range check, not Math.Abs: Math.Abs(long.MinValue) throws.
             case long l when l is >= -(1L << 53) and <= 1L << 53: w.WriteNumberValue(l); break;

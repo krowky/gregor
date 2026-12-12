@@ -37,6 +37,12 @@ internal sealed class FakeKafkaClients(FakeLog log, int seed) : IKafkaClientFact
     public static readonly ClusterConnection Connection = new() { Name = "fake", BootstrapServers = "fake:9092" };
     private int _consumers;
 
+    /// <summary>A broker that stops answering: polls come back empty and positions stay unknown.</summary>
+    public bool Silent { get; init; }
+
+    /// <summary>Every consumer handed out, to see how it was used.</summary>
+    public List<FakeConsumer> Consumers { get; } = [];
+
     /// <summary>Every message produced through this factory: topic, partition (null = chosen by key) and the message.</summary>
     public List<(string Topic, int? Partition, Message<byte[], byte[]> Message)> Produced { get; } = [];
 
@@ -51,7 +57,12 @@ internal sealed class FakeKafkaClients(FakeLog log, int seed) : IKafkaClientFact
         return admin;
     }
 
-    public IConsumer<byte[], byte[]> CreateBrowsingConsumer(ClusterConnection c) => new FakeConsumer(log, seed + 7919 * _consumers++);
+    public IConsumer<byte[], byte[]> CreateBrowsingConsumer(ClusterConnection c)
+    {
+        var consumer = new FakeConsumer(log, seed + 7919 * _consumers++, Silent);
+        lock (Consumers) Consumers.Add(consumer);
+        return consumer;
+    }
     public IProducer<byte[], byte[]> CreateProducer(ClusterConnection c)
     {
         var producer = Substitute.For<IProducer<byte[], byte[]>>();
@@ -82,8 +93,19 @@ internal sealed class FakeKafkaClients(FakeLog log, int seed) : IKafkaClientFact
 /// be missing; the position is unknown until something was fetched; pausing doesn't stop a message already fetched;
 /// pause state survives a new assignment; and reading isn't limited to where the caller wants to stop.
 /// </summary>
-internal sealed class FakeConsumer(FakeLog log, int seed) : IConsumer<byte[], byte[]>
+internal sealed class FakeConsumer(FakeLog log, int seed, bool silent) : IConsumer<byte[], byte[]>
 {
+    private readonly TaskCompletionSource _disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _emptyInARow, _served;
+
+    /// <summary>Completes when the consumer is disposed.</summary>
+    public Task Disposed => _disposed.Task;
+    /// <summary>The most polls in a row that brought nothing (a browse that waits for its stall timeout has 60).</summary>
+    public int MostEmptyPollsInARow { get; private set; }
+    public int Polls { get; private set; }
+    /// <summary>Messages handed out so far (read from any thread).</summary>
+    public int Served => Volatile.Read(ref _served);
+
     private readonly Random _random = new(seed);
     private readonly Dictionary<int, long> _positions = [];       // next offset to fetch, per assigned partition
     private readonly HashSet<int> _fetched = [];                  // the position is only known once something was fetched
@@ -116,6 +138,16 @@ internal sealed class FakeConsumer(FakeLog log, int seed) : IConsumer<byte[], by
     }
 
     public ConsumeResult<byte[], byte[]>? Consume(TimeSpan timeout)
+    {
+        Polls++;
+        var result = silent ? null : Poll();
+        _emptyInARow = result is null ? _emptyInARow + 1 : 0;
+        MostEmptyPollsInARow = Math.Max(MostEmptyPollsInARow, _emptyInARow);
+        if (result is { IsPartitionEOF: false }) Interlocked.Increment(ref _served);
+        return result;
+    }
+
+    private ConsumeResult<byte[], byte[]>? Poll()
     {
         // Now and then nothing arrives within the poll timeout (never for long: the browser gives up after 15 s).
         if (_quietInARow < 3 && _random.Next(5) == 0) { _quietInARow++; return null; }
@@ -174,12 +206,12 @@ internal sealed class FakeConsumer(FakeLog log, int seed) : IConsumer<byte[], by
     }
 
     public Offset Position(TopicPartition partition)
-        => _fetched.Contains(partition.Partition.Value) && _positions.TryGetValue(partition.Partition.Value, out var p) ? new Offset(p) : Offset.Unset;
+        => !silent && _fetched.Contains(partition.Partition.Value) && _positions.TryGetValue(partition.Partition.Value, out var p) ? new Offset(p) : Offset.Unset;
 
     public WatermarkOffsets QueryWatermarkOffsets(TopicPartition topicPartition, TimeSpan timeout)
     {
-        var (low, high, _) = log.Partitions[topicPartition.Partition.Value];
-        return new WatermarkOffsets(low, high);
+        if (!log.Partitions.TryGetValue(topicPartition.Partition.Value, out var partition)) throw new KafkaException(ErrorCode.UnknownTopicOrPart);
+        return new WatermarkOffsets(partition.Low, partition.High);
     }
 
     /// <summary>Kafka answers with the first offset whose timestamp is at or after the time, or End (-1) if none.</summary>
@@ -191,7 +223,7 @@ internal sealed class FakeConsumer(FakeLog log, int seed) : IConsumer<byte[], by
         }).ToList();
 
     public void Close() { }
-    public void Dispose() { }
+    public void Dispose() => _disposed.TrySetResult();
 
     // --- Not used by the browser ---
     public ConsumeResult<byte[], byte[]> Consume(int millisecondsTimeout) => throw new NotSupportedException();

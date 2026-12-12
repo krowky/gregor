@@ -67,4 +67,18 @@ public class ResetTargetsTests
             };
             return ResetTargets.NewOffset(undo, 0, c.Low, c.High + 5, c.NewOffset, null) == c.Current;
         }, iter: 100_000);
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(-2)]
+    [InlineData(long.MinValue)]
+    public void An_explicit_negative_offset_removes_the_commit(long offset)
+    {
+        var undo = new ResetOffsetsRequest
+        {
+            ClusterId = Guid.Empty, GroupId = "g", Topic = "t", Strategy = ResetStrategy.Explicit,
+            Offsets = new Dictionary<int, long> { [0] = offset },
+        };
+        Assert.Equal(-1, ResetTargets.NewOffset(undo, 0, 5, 10, 7, null));
+    }
 }

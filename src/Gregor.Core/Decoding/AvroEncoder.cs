@@ -40,7 +40,7 @@ internal static class AvroEncoder
                 if (unknown is not null) throw new FormatException($"{path}.{unknown} is not in the schema.");
                 return rec;
             case EnumSchema en:
-                var symbol = e.GetString();
+                var symbol = e.ValueKind == JsonValueKind.String ? e.GetString() : null;
                 if (symbol is null || !en.Symbols.Contains(symbol))
                     throw new FormatException($"{path} must be one of: {string.Join(", ", en.Symbols)}.");
                 return new GenericEnum(en, symbol);
@@ -51,8 +51,10 @@ internal static class AvroEncoder
                 Expect(e, JsonValueKind.Object, schema, path);
                 return e.EnumerateObject().ToDictionary(p => p.Name, p => ToDatum(m.ValueSchema, p.Value, $"{path}.{p.Name}"));
             case FixedSchema fx:
-                var fixedBytes = Convert.FromBase64String(e.GetString() ?? "");
-                if (fixedBytes.Length != fx.Size) throw new FormatException($"{path} must be {fx.Size} bytes (base64).");
+                byte[]? fixedBytes = null;
+                if (e.ValueKind == JsonValueKind.String)
+                    try { fixedBytes = Convert.FromBase64String(e.GetString()!); } catch (FormatException) { }
+                if (fixedBytes is null || fixedBytes.Length != fx.Size) throw new FormatException($"{path} must be {fx.Size} bytes (base64).");
                 return new GenericFixed(fx, fixedBytes);
             case LogicalSchema l: return Logical(l, e, path);
             case PrimitiveSchema p: return Primitive(p, e, path);
@@ -94,9 +96,10 @@ internal static class AvroEncoder
 
     private static object? Logical(LogicalSchema l, JsonElement e, string path)
     {
+        object? value;
         try
         {
-            return l.LogicalTypeName switch
+            value = l.LogicalTypeName switch
             {
                 "timestamp-millis" or "timestamp-micros" or "local-timestamp-millis" or "local-timestamp-micros"
                     => e.ValueKind == JsonValueKind.Number
@@ -104,7 +107,7 @@ internal static class AvroEncoder
                         : DateTime.Parse(e.GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal),
                 "date" => DateTime.Parse(e.GetString()!, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal).Date,
                 "uuid" => Guid.Parse(e.GetString()!),
-                "decimal" => new AvroDecimal(decimal.Parse(e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText(), CultureInfo.InvariantCulture)),
+                "decimal" => decimal.Parse(e.ValueKind == JsonValueKind.String ? e.GetString()! : e.GetRawText(), CultureInfo.InvariantCulture),
                 _ => ToDatum(l.BaseSchema, e, path),
             };
         }
@@ -112,6 +115,23 @@ internal static class AvroEncoder
         {
             throw new FormatException($"{path} must be a valid {l.LogicalTypeName}.");
         }
+        return value is decimal d ? Decimal(l, d, path) : value;
+    }
+
+    /// <summary>
+    /// The value at the schema's scale (12.3 is 12.30 for scale 2). More decimal places, or more digits than the precision
+    /// leaves before the point, are refused (the Avro library would write them anyway, and a strict reader then fails).
+    /// </summary>
+    private static AvroDecimal Decimal(LogicalSchema l, decimal value, string path)
+    {
+        var scale = int.Parse(l.GetProperty("scale") ?? "0", CultureInfo.InvariantCulture);
+        var precision = l.GetProperty("precision") is { } p ? int.Parse(p, CultureInfo.InvariantCulture) : int.MaxValue;
+        var rounded = Math.Round(value, scale);
+        if (rounded != value) throw new FormatException($"{path} can have at most {scale} decimal places.");
+        var whole = Math.Truncate(Math.Abs(rounded));
+        if ((whole == 0 ? 0 : whole.ToString(CultureInfo.InvariantCulture).Length) > (long)precision - scale)
+            throw new FormatException($"{path} can have at most {precision - scale} digits before the decimal point.");
+        return new AvroDecimal(rounded + new decimal(0, 0, 0, false, (byte)scale)); // adding a zero of that scale sets the scale
     }
 
     // Unions are written as their plain value by the decoder, so pick the branch that fits the JSON.
@@ -121,6 +141,8 @@ internal static class AvroEncoder
             return AcceptsNull(u) ? null : throw new FormatException($"{path} can't be null.");
 
         var candidates = u.Schemas.Where(s => s.Tag != Schema.Type.Null && Fits(s, e)).ToList();
+        // Only one branch can take it (e.g. ["null", "Order"] and an object): its own error says what is wrong inside.
+        if (candidates.Count == 1) return ToDatum(candidates[0], e, path);
         foreach (var branch in candidates)
         {
             try { return ToDatum(branch, e, path); }

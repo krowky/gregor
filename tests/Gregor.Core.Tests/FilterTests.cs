@@ -288,7 +288,7 @@ public class FilterTests
         var filter = new JsMessageFilterFactory(new Microsoft.Extensions.Time.Testing.FakeTimeProvider())
             .Create("(() => { let s = []; while (true) s.push('x'.repeat(1000)); })()")!;
         var ex = Assert.Throws<FilterLimitException>(() => filter.Matches(At(1, 7)));
-        Assert.Contains("MB on partition 1, offset 7", ex.Message);
+        Assert.Contains("more than 256 MB on partition 1, offset 7", ex.Message);
     }
 
     [Fact]
@@ -320,6 +320,16 @@ public class FilterTests
     [Fact]
     public void An_incomplete_expression_says_so()
         => Assert.Equal("The expression looks incomplete", new JsMessageFilterFactory(TimeProvider.System).Validate("value.n ==="));
+
+    [Theory]
+    [InlineData("value.n === )")]
+    [InlineData("value..n")]
+    public void Other_syntax_errors_say_what_the_parser_found(string expression)
+    {
+        var message = new JsMessageFilterFactory(TimeProvider.System).Validate(expression);
+        Assert.False(string.IsNullOrWhiteSpace(message));
+        Assert.NotEqual("The expression looks incomplete", message);
+    }
 
     [Fact]
     public void A_trailing_comment_is_fine()
