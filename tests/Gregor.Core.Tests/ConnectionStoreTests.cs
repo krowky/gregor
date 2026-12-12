@@ -28,7 +28,7 @@ public class ConnectionStoreTests
 
         public string Unprotect(string key, string stored)
         {
-            if (!stored.StartsWith("fake:", StringComparison.Ordinal)) return stored;
+            if (!stored.StartsWith("fake:", StringComparison.Ordinal)) throw new FormatException("not a keychain reference");
             if (Locked) throw new InvalidOperationException("keychain locked");
             return Entries[stored["fake:".Length..]];
         }
@@ -286,6 +286,19 @@ public class ConnectionStoreTests
             Assert.Equal([Conn(2, "pw-x")], s.Store.GetAllAsync().GetAwaiter().GetResult());
             Assert.Equal(bytes, File.ReadAllBytes(aside)); // still there, untouched
         }, iter: 300, threads: 1);
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_password_written_by_hand_reads_as_unreadable_not_as_itself(bool keychain)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var s = new Scenario(keychain);
+        await File.WriteAllTextAsync(s.Path, """[{ "Name": "by hand", "BootstrapServers": "b:1", "SaslPassword": "hunter2" }]""", ct);
+        var read = Assert.Single(await s.Store.GetAllAsync(ct));
+        Assert.Null(read.SaslPassword);
+        Assert.True(read.SaslPasswordUnreadable);
+    }
 
     [Fact]
     public async Task A_connection_written_by_hand_without_an_id_keeps_the_one_it_gets()

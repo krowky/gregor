@@ -21,8 +21,7 @@ public static class SecretProtector
 
 /// <summary>
 /// A secret kept in the connections file as itself (no keychain, or the keychain failed). Marked, so a password that
-/// happens to start like a keychain reference ("keychain:…") is never taken for one. Values from before the marker are
-/// read as they are.
+/// happens to start like a keychain reference ("keychain:…") is never taken for one.
 /// </summary>
 internal static class PlainSecret
 {
@@ -32,9 +31,16 @@ internal static class PlainSecret
 
     public static bool TryUnwrap(string stored, out string plaintext)
     {
-        plaintext = stored.StartsWith(Prefix, StringComparison.Ordinal) ? stored[Prefix.Length..] : stored;
-        return stored.StartsWith(Prefix, StringComparison.Ordinal);
+        var marked = stored.StartsWith(Prefix, StringComparison.Ordinal);
+        plaintext = marked ? stored[Prefix.Length..] : "";
+        return marked;
     }
+}
+
+/// <summary>A stored value no protector wrote (edited by hand): it reads as a password that couldn't be read.</summary>
+internal static class UnknownSecret
+{
+    public static FormatException Error() => new("The saved password isn't in a format Gregor writes; enter it again.");
 }
 
 /// <summary>Windows: DPAPI, bound to the current user account. Stored as "dpapi:&lt;base64&gt;".</summary>
@@ -51,8 +57,7 @@ internal sealed class DpapiSecretProtector : ISecretProtector
 
     public string Unprotect(string key, string stored)
     {
-        if (PlainSecret.TryUnwrap(stored, out var plain)) return plain; // e.g. a file brought over from Linux
-        if (!stored.StartsWith(Prefix, StringComparison.Ordinal)) return stored; // legacy plain value
+        if (!stored.StartsWith(Prefix, StringComparison.Ordinal)) throw UnknownSecret.Error();
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("This password was encrypted on Windows; enter it again.");
         return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored[Prefix.Length..]), Entropy, DataProtectionScope.CurrentUser));
     }
@@ -76,7 +81,7 @@ internal sealed class MacKeychainSecretProtector : ISecretProtector
     public string Unprotect(string key, string stored)
         => stored.StartsWith(Prefix, StringComparison.Ordinal)
             ? WithoutFinalNewline(SecretProcess.Run("security", ["find-generic-password", "-s", Service, "-a", stored[Prefix.Length..], "-w"]))
-            : stored;
+            : throw UnknownSecret.Error();
 
     // `security -w` ends its output with one newline; a password's own trailing newlines are part of it.
     private static string WithoutFinalNewline(string s) => s.EndsWith('\n') ? s[..^1] : s;
@@ -106,7 +111,7 @@ internal sealed class SecretToolSecretProtector : ISecretProtector
     public string Unprotect(string key, string stored)
         => stored.StartsWith(Prefix, StringComparison.Ordinal)
             ? SecretProcess.Run("secret-tool", ["lookup", "service", "gregor", "account", stored[Prefix.Length..]])
-            : stored;
+            : throw UnknownSecret.Error();
 
     public void Remove(string key)
     {
@@ -138,11 +143,11 @@ internal sealed class FallbackSecretProtector(ISecretProtector inner) : ISecretP
     }
 }
 
-/// <summary>No keychain: values stay as-is; the connections file is readable by the owner only (chmod 600).</summary>
+/// <summary>No keychain: values stay in the connections file, which is readable by the owner only (chmod 600).</summary>
 internal sealed class FilePermissionSecretProtector : ISecretProtector
 {
     public string Protect(string key, string plaintext) => PlainSecret.Wrap(plaintext);
-    public string Unprotect(string key, string stored) => PlainSecret.TryUnwrap(stored, out var plain) ? plain : stored;
+    public string Unprotect(string key, string stored) => PlainSecret.TryUnwrap(stored, out var plain) ? plain : throw UnknownSecret.Error();
     public void Remove(string key) { }
 }
 
