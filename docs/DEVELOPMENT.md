@@ -13,6 +13,7 @@ Add a connection: `localhost:9092`, Schema Registry `http://localhost:8081`.
 
 ```bash
 dotnet test --project tests/Gregor.Core.Tests    # unit + property tests for Core, no broker needed (~10 s)
+dotnet test --project tests/Gregor.Desktop.Tests # property tests for ViewModels, no broker, no window (~2 s)
 docker compose up -d
 dotnet run --project tests/Gregor.E2E            # reseeds test data, then ~50 end-to-end checks
 dotnet run --project tests/Gregor.Screenshots    # renders every screen headlessly → ./screenshots
@@ -23,7 +24,7 @@ paging, Browse unconsumed, produce, exact and edited re-send, consumer-group lag
 active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallback without a registry. Set
 `GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
 
-CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` on every pull request and push to
+CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` and `Gregor.Desktop.Tests` on every pull request and push to
 `main`. E2E and screenshots need the local cluster and a look at the output, so they stay manual.
 
 ### Core property tests
@@ -39,6 +40,24 @@ is faked with NSubstitute.
 - CsCheck's `Gen.Char` is ASCII only: use `TestSupport.Unicode(...)` for text so multi-byte UTF-8 is exercised.
 - A stack overflow can't be caught, so it shows up as a crashed test host ("Stack overflow."), not a failed test.
 
+### ViewModel property tests
+
+`tests/Gregor.Desktop.Tests` drives ViewModels the way the window does (set properties, run commands only when they
+can execute) with random sequences of steps, and checks invariants after every step. So far it covers the reset-offsets
+dialog: user input, Apply/Undo clicks, server answers arriving in any order or failing, other consumers committing or
+joining, and time passing. A failure prints the shortest sequence of steps it found and a seed.
+
+- `FakeCluster` is a scriptable `IClusterService`: each call waits until the test answers or fails it, so replies can
+  be reordered. It applies resets with the same rules as `ClusterService` (blocker, stale-preview refusal).
+- `UiLoop` is a single-threaded `SynchronizationContext` standing in for the UI thread; `Drain()` runs everything
+  posted so far, so a test step ends with the ViewModel idle.
+- Time comes from `FakeTimeProvider`, so debounces run when the test advances the clock, not on a real timer.
+- A fixed bug gets a regression `[Fact]` with the shortest sequence that found it.
+
+**Testability rule:** ViewModels get time from `TimeProvider` through DI (`TimeProvider.System` is registered in
+`AddGregorCore`), never `DateTime.Now`/`DateTimeOffset.UtcNow` or `Task.Delay` without a `TimeProvider`. Dependencies
+are required constructor parameters; don't add optional parameters or members that exist only for tests.
+
 ## Layout
 
 ```
@@ -48,6 +67,7 @@ src/
   Gregor.Api       ASP.NET Core (REST + SignalR) over the same Core, for a future web UI
 tests/
   Gregor.Core.Tests   unit + property tests for Core (no broker)
+  Gregor.Desktop.Tests  property tests for ViewModels (no broker, no window)
   Gregor.E2E          end-to-end checks against the docker-compose cluster
   Gregor.Screenshots  headless renders of every screen
 scripts/seed-test-data.sh

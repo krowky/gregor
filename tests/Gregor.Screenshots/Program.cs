@@ -139,7 +139,7 @@ foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     Console.WriteLine($"  keyboard: Ctrl+K focused '{focused}', F1/Esc overlay closed={!vm.IsShortcutsOpen}");
 
     // v2: reset offsets dialog (preview, then apply + undo)
-    var rvm = new ResetOffsetsViewModel(App.Services.GetRequiredService<IClusterService>(), conn, "billing-service", "orders", [0, 1, 2]);
+    var rvm = new ResetOffsetsViewModel(App.Services.GetRequiredService<IClusterService>(), App.Services.GetRequiredService<TimeProvider>(), conn, "billing-service", "orders", [0, 1, 2]);
     var rd = new ResetOffsetsDialog { DataContext = rvm, Width = 760, Height = 720 };
     rd.Show();
     _ = rvm.InitializeAsync();

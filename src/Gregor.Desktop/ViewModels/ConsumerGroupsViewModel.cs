@@ -28,7 +28,7 @@ public sealed partial class TopicLagSection(string topic, IReadOnlyList<Consumer
     private Task ResetOffsetsAsync() => reset(this);
 }
 
-public partial class ConsumerGroupsViewModel(IClusterService clusters, Services.IDialogService dialogs) : ObservableObject
+public partial class ConsumerGroupsViewModel(IClusterService clusters, Services.IDialogService dialogs, TimeProvider time) : ObservableObject
 {
     private ClusterConnection? _connection;
     private List<GroupListItem> _all = [];
@@ -128,7 +128,7 @@ public partial class ConsumerGroupsViewModel(IClusterService clusters, Services.
         IEnumerable<int> partitions;
         try { partitions = (await clusters.GetPartitionsAsync(_connection.Id, section.Topic)).Select(p => p.Partition); }
         catch { partitions = section.Partitions.Select(p => p.Partition); }
-        var changed = await dialogs.ResetOffsetsAsync(new ResetOffsetsViewModel(clusters, _connection, SelectedGroup.GroupId, section.Topic, partitions));
+        var changed = await dialogs.ResetOffsetsAsync(new ResetOffsetsViewModel(clusters, time, _connection, SelectedGroup.GroupId, section.Topic, partitions));
         if (changed) await LoadAsync();
     }
 

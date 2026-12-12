@@ -15,14 +15,20 @@ public partial class ResetOffsetsViewModel : ObservableObject
 {
     private const string AllPartitions = "All partitions";
     private readonly IClusterService _clusters;
+    private readonly TimeProvider _time;
     private readonly ClusterConnection _connection;
     private readonly List<int> _partitionIds;
     private CancellationTokenSource? _previewCts;
     private ResetResult? _result;
 
-    public ResetOffsetsViewModel(IClusterService clusters, ClusterConnection connection, string groupId, string topic, IEnumerable<int> partitionIds)
+    public ResetOffsetsViewModel(IClusterService clusters, TimeProvider time, ClusterConnection connection, string groupId, string topic,
+        IEnumerable<int> partitionIds)
     {
         _clusters = clusters;
+        _time = time;
+#pragma warning disable MVVMTK0034 // set the backing field: the property's change handler would start a preview
+        _timeText = time.GetUtcNow().AddHours(-1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+#pragma warning restore MVVMTK0034
         _connection = connection;
         GroupId = groupId;
         Topic = topic;
@@ -46,7 +52,7 @@ public partial class ResetOffsetsViewModel : ObservableObject
     public bool IsShift => Strategy == ResetStrategy.ShiftBy;
 
     [ObservableProperty] private string _offsetText = "0";
-    [ObservableProperty] private string _timeText = DateTime.UtcNow.AddHours(-1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    [ObservableProperty] private string _timeText;
     [ObservableProperty] private string _shiftText = "-100";
     [ObservableProperty] private int _selectedPartitionIndex;
 
@@ -69,6 +75,12 @@ public partial class ResetOffsetsViewModel : ObservableObject
     };
 
     [ObservableProperty][NotifyCanExecuteChangedFor(nameof(ApplyCommand))] private string _confirmText = "";
+
+    /// <summary>
+    /// True from the moment an input changes until the preview for it arrives (including the debounce). Apply is
+    /// disabled meanwhile: it writes the preview on screen, which would no longer match what the inputs say.
+    /// </summary>
+    [ObservableProperty][NotifyCanExecuteChangedFor(nameof(ApplyCommand))] private bool _isPreviewOutdated = true;
     [ObservableProperty] private bool _isLoading;
     [ObservableProperty] private string? _error;
 
@@ -103,33 +115,44 @@ public partial class ResetOffsetsViewModel : ObservableObject
         Partitions = SelectedPartitionIndex > 0 ? [_partitionIds[SelectedPartitionIndex - 1]] : null,
     };
 
-    private async Task RefreshPreviewAsync(bool debounce = false)
+    /// <param name="debounce">Wait for typing to pause first.</param>
+    /// <param name="keepError">Keep the message on screen (why Apply failed) instead of clearing it.</param>
+    private async Task RefreshPreviewAsync(bool debounce = false, bool keepError = false)
     {
-        if (IsDone) return;
+        // While a reset is being applied the screen keeps showing exactly the preview being applied; changed inputs are
+        // picked up if the apply fails.
+        if (IsDone || IsApplying) return;
+        IsPreviewOutdated = true;
         _previewCts?.Cancel();
         var cts = _previewCts = new CancellationTokenSource();
         try
         {
-            if (debounce) await Task.Delay(350, cts.Token);
+            if (debounce) await Task.Delay(TimeSpan.FromMilliseconds(350), _time, cts.Token);
+            if (IsDone || IsApplying) return; // applying started while the debounce was waiting
             IsLoading = true;
-            Error = null;
+            if (!keepError) Error = null;
             var preview = await _clusters.PreviewResetAsync(BuildRequest(), cts.Token);
-            if (cts.IsCancellationRequested) return;
+            // Drop answers that are out of date, or that arrive after the reset was applied: the APPLIED table must keep
+            // showing exactly what was written.
+            if (cts.IsCancellationRequested || IsDone) return;
             Preview = preview;
             Rows.Clear();
             foreach (var r in preview.Rows) Rows.Add(r);
+            IsPreviewOutdated = false;
         }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { if (cts == _previewCts) Error = ex.Message; }
+        catch (Exception ex) when (cts == _previewCts) { Error = keepError && Error is { } kept ? $"{kept}\n{ex.Message}" : ex.Message; }
+        catch (Exception) { }
         finally { if (cts == _previewCts) IsLoading = false; }
     }
 
-    private bool CanApply() => Preview is { CanApply: true } && !IsApplying && !IsDone
+    private bool CanApply() => Preview is { CanApply: true } && !IsPreviewOutdated && !IsApplying && !IsDone
         && string.Equals(ConfirmText.Trim(), GroupId, StringComparison.Ordinal);
 
     [RelayCommand(CanExecute = nameof(CanApply))]
     private async Task ApplyAsync()
     {
+        _previewCts?.Cancel(); // a preview still on its way must not replace the one being confirmed
         IsApplying = true;
         Error = null;
         try
@@ -143,7 +166,8 @@ public partial class ResetOffsetsViewModel : ObservableObject
         catch (Exception ex)
         {
             Error = ex.Message;
-            await RefreshPreviewAsync(); // show what's there now
+            IsApplying = false;
+            await RefreshPreviewAsync(keepError: true); // show what's there now, and keep saying why Apply failed
         }
         finally { IsApplying = false; }
     }

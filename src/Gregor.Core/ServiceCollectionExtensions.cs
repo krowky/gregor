@@ -15,6 +15,9 @@ public static class ServiceCollectionExtensions
     /// </summary>
     public static IServiceCollection AddGregorCore(this IServiceCollection services)
     {
+        // The clock is a dependency like any other: inject TimeProvider instead of reading DateTime.UtcNow or calling
+        // Task.Delay directly, so time-dependent behaviour (debounces, "now" defaults) can be tested with a fake clock.
+        services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ISecretProtector>(_ => SecretProtector.ForCurrentPlatform());
         services.TryAddSingleton<IClusterConnectionStore>(sp => new JsonFileConnectionStore(sp.GetRequiredService<ISecretProtector>()));
         services.TryAddSingleton<KafkaClientFactory>();

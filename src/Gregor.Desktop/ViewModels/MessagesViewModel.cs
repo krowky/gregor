@@ -12,7 +12,8 @@ public partial class MessagesViewModel(
     IClusterService clusters,
     IMessageFilterFactory filters,
     IMessageProducer producer,
-    IDialogService dialogs) : ObservableObject
+    IDialogService dialogs,
+    TimeProvider time) : ObservableObject
 {
     private const string AllPartitions = "All partitions";
     /// <summary>How many messages one read may scan with a filter (Load older continues from there).</summary>
@@ -46,7 +47,7 @@ public partial class MessagesViewModel(
     public bool IsTimeMode => StartFrom == StartFrom.Timestamp;
 
     [ObservableProperty] private string _offsetText = "0";
-    [ObservableProperty] private string _timeText = DateTime.UtcNow.AddHours(-1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+    [ObservableProperty] private string _timeText = time.GetUtcNow().AddHours(-1).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
     [ObservableProperty] private int _selectedPartitionIndex;
     [ObservableProperty] private decimal? _limit = 500;
 
@@ -273,7 +274,7 @@ public partial class MessagesViewModel(
             StartFrom.Offset => request with { Offset = long.TryParse(OffsetText, out var o) ? o : 0 },
             StartFrom.Timestamp => request with
             {
-                Timestamp = DateTimeOffset.TryParse(TimeText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : DateTimeOffset.UtcNow.AddHours(-1),
+                Timestamp = DateTimeOffset.TryParse(TimeText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : time.GetUtcNow().AddHours(-1),
             },
             _ => request,
         };
