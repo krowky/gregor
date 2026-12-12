@@ -55,8 +55,8 @@ Each download includes a short *Read me first.txt*.
 
 Connections are stored in your user settings folder; passwords go to your OS keychain where one is available. If
 `connections.json` can't be read (for example after editing it by hand), Gregor starts with no connections and keeps the
-file next to it as `connections.json.unreadable-<time>`, so nothing is lost. Every
-offset reset is recorded in `reset-audit.log` in the same folder.
+file next to it as `connections.json.unreadable-<time>`, so nothing is lost. If the keychain is locked, editing a
+connection keeps its saved passwords unless you type new ones. Every offset reset is recorded in `reset-audit.log` in the same folder.
 
 ## License
 

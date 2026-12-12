@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Gregor.Core;
 
 public enum SecurityProtocolKind { Plaintext, Ssl, SaslPlaintext, SaslSsl }
@@ -17,6 +19,14 @@ public sealed record ClusterConnection
     public string? SchemaRegistryUrl { get; init; }
     public string? SchemaRegistryUsername { get; init; }
     public string? SchemaRegistryPassword { get; init; }
+
+    /// <summary>
+    /// Set by the store when a saved password couldn't be read (a locked keychain, a file from another OS): the
+    /// password reads as null. Saving the connection with the password still null keeps the saved one.
+    /// </summary>
+    [JsonIgnore] public bool SaslPasswordUnreadable { get; init; }
+    /// <inheritdoc cref="SaslPasswordUnreadable"/>
+    [JsonIgnore] public bool SchemaRegistryPasswordUnreadable { get; init; }
 
     public override string ToString() => Name;
 }
@@ -39,8 +49,8 @@ public sealed record ConsumerGroupLag(string GroupId, string Topic, int Partitio
     public long Lag => HasCommit ? Math.Max(0, HighOffset - CommittedOffset) : HighOffset - LowOffset;
     /// <summary>Where this group would continue reading.</summary>
     public long NextOffset => HasCommit ? Math.Max(CommittedOffset, LowOffset) : LowOffset;
-    /// <summary>0..1 share of the retained log already consumed.</summary>
-    public double Progress => HighOffset <= LowOffset ? 1 : (double)(NextOffset - LowOffset) / (HighOffset - LowOffset);
+    /// <summary>0..1 share of the retained log already consumed (a commit past the end, after a truncation, counts as 1).</summary>
+    public double Progress => HighOffset <= LowOffset ? 1 : Math.Min(1, (double)(NextOffset - LowOffset) / (HighOffset - LowOffset));
 }
 
 public sealed record ConsumerGroupDetails(

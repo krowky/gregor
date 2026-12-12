@@ -24,6 +24,7 @@ public sealed class AvaloniaDialogService(Func<Window?> owner, Func<ConnectionEd
         vm.Load(existing);
         var dialog = new ConnectionDialog { DataContext = vm };
         vm.CloseRequested += result => dialog.Close(result);
+        dialog.Closed += (_, _) => vm.TestCommand.Cancel(); // also when closed with the window's own button
         return owner() is { } w ? await dialog.ShowDialog<ClusterConnection?>(w) : null;
     }
 
