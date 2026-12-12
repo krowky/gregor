@@ -148,8 +148,9 @@ runtime, so they ship `THIRD-PARTY-NOTICES.txt` with all of those licenses.
 - **Every call takes a `CancellationToken`** (Stop button / websocket disconnect → consume loop stops).
 - **Secrets behind `ISecretProtector`.** Windows: DPAPI. macOS: Keychain (`security`). Linux: Secret Service
   (`secret-tool`), falling back to the `chmod 600` connections file (a password stored there is marked `plain:`, so
-  it can't be mistaken for a keychain reference). Saving or deleting one connection leaves the other entries exactly as
-  stored. `GREGOR_CONFIG_DIR` overrides the config folder.
+  it can't be mistaken for a keychain reference). A stored value in no format Gregor writes reads as a password that
+  couldn't be read; there is no support for older formats yet. Saving or deleting one connection leaves the other
+  entries exactly as stored. `GREGOR_CONFIG_DIR` overrides the config folder.
 
 ## Web API
 
