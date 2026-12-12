@@ -102,18 +102,34 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
         return JsonSerializer.Serialize(doc.RootElement);
     }
 
+    // Schema ids this decoder couldn't load, and why. A decoder lives for one browse: without this, every message with an
+    // unknown id (or every message, with the registry down) would wait for its own registry request. The next browse
+    // asks again, as the shared cache keeps no failures.
+    private readonly ConcurrentDictionary<int, string> _failedSchemas = new();
+
+    /// <summary>The schema for an id, loaded once and shared; a failure isn't kept in the shared cache.</summary>
+    private RegisteredSchema GetSchema(ISchemaRegistryClient client, int schemaId)
+    {
+        var lazy = SchemaCache.GetOrAdd((client, schemaId), key => new Lazy<RegisteredSchema>(() => RegisteredSchema.Load(key.Item1, key.Item2)));
+        try { return lazy.Value; }
+        catch
+        {
+            // Remove only this failed entry, not one another thread has put in its place since.
+            SchemaCache.TryRemove(new KeyValuePair<(ISchemaRegistryClient, int), Lazy<RegisteredSchema>>((client, schemaId), lazy));
+            throw;
+        }
+    }
+
     private DecodedPayload? TryDecodeWithRegistry(int schemaId, ReadOnlySpan<byte> body)
     {
+        if (_failedSchemas.TryGetValue(schemaId, out var reason))
+            return new DecodedPayload(PayloadFormat.SchemaRegistry, $"<schema {schemaId}: {reason}> {ToHex(body)}", schemaId);
+
         RegisteredSchema schema;
-        try
-        {
-            schema = SchemaCache.GetOrAdd((registry!, schemaId),
-                key => new Lazy<RegisteredSchema>(() => RegisteredSchema.Load(key.Item1, key.Item2))).Value;
-        }
+        try { schema = GetSchema(registry!, schemaId); }
         catch (Exception ex)
         {
-            // Don't cache failures (registry may be temporarily unreachable).
-            SchemaCache.TryRemove((registry!, schemaId), out _);
+            _failedSchemas[schemaId] = ex.Message;
             return new DecodedPayload(PayloadFormat.SchemaRegistry, $"<schema {schemaId}: {ex.Message}> {ToHex(body)}", schemaId);
         }
 
@@ -148,7 +164,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
     public byte[] EncodeForSchema(int schemaId, string json)
     {
         if (registry is null) throw new InvalidOperationException("No Schema Registry configured for this cluster.");
-        var schema = SchemaCache.GetOrAdd((registry, schemaId), key => new Lazy<RegisteredSchema>(() => RegisteredSchema.Load(key.Item1, key.Item2))).Value;
+        var schema = GetSchema(registry, schemaId);
         byte[] payload = schema.Type switch
         {
             SchemaType.Avro => AvroEncoder.Encode(schema.AvroSchema!, json),
@@ -169,8 +185,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
 
     /// <summary>Avro schema for a registry id (cached), for re-encoding edited values.</summary>
     internal Avro.Schema? GetAvroSchema(int schemaId)
-        => registry is null ? null
-         : SchemaCache.GetOrAdd((registry, schemaId), key => new Lazy<RegisteredSchema>(() => RegisteredSchema.Load(key.Item1, key.Item2))).Value.AvroSchema;
+        => registry is null ? null : GetSchema(registry, schemaId).AvroSchema;
 
     internal static string ToHex(ReadOnlySpan<byte> bytes)
     {

@@ -84,6 +84,7 @@ public partial class MessagesViewModel(
         PayloadFormat.Text => "Text",
         PayloadFormat.Binary => "Binary",
         PayloadFormat.Empty => "Empty",
+        PayloadFormat.Null => "Null (tombstone)",
         _ => "",
     };
 

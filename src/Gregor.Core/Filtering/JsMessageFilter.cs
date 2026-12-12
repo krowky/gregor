@@ -110,7 +110,7 @@ internal sealed class JsMessageFilter : IMessageFilter
         }
     }
 
-    private static object? RawOrNull(DecodedPayload p) => p.Format is PayloadFormat.Empty ? null : p.Text;
+    private static object? RawOrNull(DecodedPayload p) => p.Format is PayloadFormat.Empty or PayloadFormat.Null ? null : p.Text;
 
     /// <summary>Jint's own timeout reads the system clock; this one uses the injected <see cref="TimeProvider"/>.</summary>
     private sealed class PerMessageDeadline(TimeProvider time, TimeSpan limit) : Constraint

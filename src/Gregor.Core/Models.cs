@@ -110,7 +110,8 @@ public sealed record BrowseStats(int Scanned, int Matched, IReadOnlyDictionary<i
         => allPartitions.ToDictionary(p => p, p => Ranges.TryGetValue(p, out var r) ? r.Start : 0L);
 }
 
-public enum PayloadFormat { Empty, Json, Text, Binary, Avro, JsonSchema, Protobuf, SchemaRegistry }
+/// <summary><see cref="Empty"/> is a zero-length key or value; <see cref="Null"/> a missing one (a null value is a tombstone).</summary>
+public enum PayloadFormat { Empty, Json, Text, Binary, Avro, JsonSchema, Protobuf, SchemaRegistry, Null }
 
 /// <summary>
 /// A decoded key or value. Only the compact <see cref="Text"/> is stored (memory matters at 100k+ messages);
@@ -249,4 +250,17 @@ public sealed record ResetPreview(string GroupId, string Topic, string GroupStat
 }
 
 /// <summary>Result of an applied reset, with the previous offsets so it can be undone.</summary>
-public sealed record ResetResult(ResetPreview Applied, IReadOnlyDictionary<int, long> PreviousOffsets, DateTimeOffset AppliedAt, string AuditLogPath);
+public sealed record ResetResult(ResetPreview Applied, IReadOnlyDictionary<int, long> PreviousOffsets, DateTimeOffset AppliedAt, string AuditLogPath)
+{
+    /// <summary>Why the audit entry couldn't be written, or null when it was.</summary>
+    public string? AuditLogError { get; init; }
+}
+
+/// <summary>
+/// A reset whose requests to Kafka failed after they were sent: some partitions (or all) may have changed.
+/// <see cref="Result"/> holds the previous offsets, so it can be undone.
+/// </summary>
+public sealed class ResetPartlyAppliedException(string message, ResetResult result, Exception inner) : Exception(message, inner)
+{
+    public ResetResult Result { get; } = result;
+}

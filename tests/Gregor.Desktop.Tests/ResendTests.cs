@@ -261,9 +261,9 @@ public class ResendTests
 
     // --- Comparing ---
 
-    // Kafka tells a missing key from an empty one, but Gregor doesn't keep the difference yet: treat them alike.
+    // Kafka tells a missing key or value (a tombstone) from an empty one, and so must a re-send.
     private static void AssertBytes(string what, byte[]? expected, byte[]? actual)
-        => Assert.True((expected ?? []).AsSpan().SequenceEqual(actual ?? []), $"{what}: expected {Show(expected)}, sent {Show(actual)}");
+        => Assert.True(Same(expected, actual), $"{what}: expected {Show(expected)}, sent {Show(actual)}");
 
     private static void AssertHeaders((string Key, byte[]? Value)[] expected, Confluent.Kafka.Headers? actual)
     {

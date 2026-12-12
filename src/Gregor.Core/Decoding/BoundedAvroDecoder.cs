@@ -15,7 +15,8 @@ namespace Gregor.Core.Decoding;
 /// </summary>
 /// <remarks>
 /// Every item takes at least one byte except null-typed ones (and empty records), so an array or map of those with
-/// more items than bytes left is refused too: a corner case, and it is shown as hex instead of being decoded.
+/// more items than bytes left is refused too, as is a message whose arrays and maps hold more items in all than it has
+/// bytes: a corner case, and it is shown as hex instead of being decoded.
 /// </remarks>
 internal sealed class BoundedAvroDecoder(MemoryStream stream) : Decoder
 {
@@ -23,11 +24,18 @@ internal sealed class BoundedAvroDecoder(MemoryStream stream) : Decoder
 
     private long Remaining => stream.Length - stream.Position;
 
+    // Items of every array and map block together. Checking each block alone isn't enough: items that take no bytes let
+    // every 2-byte block header claim as many items again, so a 1 MB message could describe ~10^11 of them.
+    private long _itemsLeft = stream.Length;
+
     private long Checked(long count, string what)
     {
         // Block counts may be negative (followed by the block size in bytes); the magnitude is the item count.
         if (count == long.MinValue || Math.Abs(count) > Remaining)
             throw new InvalidDataException($"{what} {count} is larger than the {Remaining} bytes left in the message");
+        if (Math.Abs(count) > _itemsLeft)
+            throw new InvalidDataException($"{what} {count}: the message holds more array and map items than it has bytes");
+        _itemsLeft -= Math.Abs(count);
         return count;
     }
 

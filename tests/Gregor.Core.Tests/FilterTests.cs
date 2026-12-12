@@ -65,7 +65,7 @@ public class FilterTests
 
     private static object? Parsed(DecodedPayload p) => p.Format switch
     {
-        PayloadFormat.Empty => null,
+        PayloadFormat.Empty or PayloadFormat.Null => null,
         // (object) casts: JsonNode converts implicitly from string, which would turn plain text into a JSON value.
         _ when p.Text.StartsWith('{') || p.Text.StartsWith('[') => (object?)System.Text.Json.Nodes.JsonNode.Parse(p.Text) ?? p.Text,
         _ => (object)p.Text,

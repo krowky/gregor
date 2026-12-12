@@ -94,6 +94,25 @@ internal sealed class FakeCluster(Dictionary<int, (long Low, long High)> partiti
             DateTimeOffset.UnixEpoch, "reset-audit.log"));
     }
 
+    /// <summary>A reset (Undo excluded) written but not answered: some partitions changed, then the request failed.</summary>
+    public bool PartlyApplied { get; private set; }
+
+    /// <summary>Writes the first partition's change, then fails as Core does when a request fails after it was sent.</summary>
+    public void PartlyApply(int index)
+    {
+        var call = Take(PendingApplies, index);
+        var answer = call.Request.Strategy == ResetStrategy.Explicit ? call.Answer : Watch(call.Answer);
+        var changed = call.Confirmed!.Rows.Where(r => r.Changes).ToList();
+        if (changed.FirstOrDefault() is { } first)
+        {
+            if (first.New < 0) Committed.Remove(first.Partition);
+            else Committed[first.Partition] = first.New;
+        }
+        if (call.Request.Strategy != ResetStrategy.Explicit) PartlyApplied = true;
+        var result = new ResetResult(call.Confirmed, changed.ToDictionary(r => r.Partition, r => r.Current), DateTimeOffset.UnixEpoch, "reset-audit.log");
+        answer.SetException(new ResetPartlyAppliedException("The reset failed and may have been partly applied.", result, new TimeoutException("Request timed out")));
+    }
+
     public void FailApply(int index)
     {
         var call = Take(PendingApplies, index);

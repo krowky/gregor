@@ -186,9 +186,14 @@ public sealed class MessageBrowser(
                 // When polls go quiet, a partition whose position reached its end is done.
                 foreach (var p in remaining.ToList())
                     if (consumer.Position(new TopicPartition(req.Topic, p)).Value >= endOffsets[p]) Done(p);
-                // Safety net: nothing at all for StallTimeout → stop instead of waiting forever.
-                if (++quietPolls * PollTimeout.TotalMilliseconds >= StallTimeout.TotalMilliseconds)
-                    foreach (var p in remaining.ToList()) Done(p);
+                // Safety net: nothing at all for StallTimeout → stop instead of waiting forever. With an error, not as if
+                // the partitions were read: "Load older" continues below what it was told was read, so a window that
+                // was cut short would leave a hole no later page reaches.
+                if (remaining.Count > 0 && ++quietPolls * PollTimeout.TotalMilliseconds >= StallTimeout.TotalMilliseconds)
+                    throw new TimeoutException(
+                        $"Kafka sent nothing for {StallTimeout.TotalSeconds:0} s while partition{(remaining.Count == 1 ? "" : "s")} "
+                        + $"{string.Join(", ", remaining.Order())} still had messages to read, so the read stopped. "
+                        + "A transaction left open on the topic holds messages back like this.");
                 continue;
             }
             quietPolls = 0;
@@ -274,6 +279,7 @@ public sealed class MessageBrowser(
         return (assignments, endOffsets, watermarks.ToDictionary(w => w.Key, w => w.Value.Low.Value));
     }
 
+    private static readonly DecodedPayload Missing = new(PayloadFormat.Null, "");
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private static KafkaMessage Map(ConsumeResult<byte[], byte[]> r, IPayloadDecoder decoder)
@@ -294,8 +300,9 @@ public sealed class MessageBrowser(
                 if (!headers.TryAdd(h.Key, text)) { headers[h.Key] = text; exact = false; }
             }
 
-        var key = decoder.Decode(r.Message.Key ?? []);
-        var value = decoder.Decode(r.Message.Value ?? []);
+        // Kafka tells a missing key or value (a null value is a tombstone) from an empty one; so must a re-send.
+        var key = r.Message.Key is null ? Missing : decoder.Decode(r.Message.Key);
+        var value = r.Message.Value is null ? Missing : decoder.Decode(r.Message.Value);
         var keyLen = r.Message.Key?.Length ?? 0;
         var valLen = r.Message.Value?.Length ?? 0;
 
