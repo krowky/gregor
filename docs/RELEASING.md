@@ -2,6 +2,8 @@
 
 1. Bump `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj`.
 2. Optionally add release notes as `docs/release-notes/vX.Y.Z.md`.
+   If any package changed since the last release, run `python3 scripts/third-party-notices.py` and commit the result:
+   every package ships `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`.
 3. Actions tab → **Release** → Run workflow → enter `vX.Y.Z` (or push a `vX.Y.Z` tag).
 
 The workflow builds Windows and Linux on Ubuntu and both macOS builds on a Mac runner (ad-hoc signed with `codesign`),

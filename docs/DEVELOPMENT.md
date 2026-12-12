@@ -53,6 +53,20 @@ tests/
 scripts/seed-test-data.sh
 ```
 
+## Licensing and dependencies
+
+Gregor is GPL-3.0-or-later (`LICENSE`). Release packages bundle every NuGet package the desktop app uses plus the .NET
+runtime, so they ship `THIRD-PARTY-NOTICES.txt` with all of those licenses.
+
+- After adding, removing or upgrading a package, run `python3 scripts/third-party-notices.py` and commit the
+  regenerated `THIRD-PARTY-NOTICES.txt`. It restores for all release platforms and reads what actually ships.
+- A dependency under a license not seen before needs its SPDX text in `scripts/licenses/<id>.txt` (from
+  [spdx/license-list-data](https://github.com/spdx/license-list-data/tree/main/text)); the script says so.
+- Dependencies must be compatible with GPL-3.0: MIT, BSD, Apache-2.0, MPL-2.0, LGPL and OFL (fonts) are fine;
+  GPL-2.0-only, SSPL, "non-commercial" and proprietary licenses are not.
+- Fonts or other assets bundled inside a package can carry their own license (the Inter font is OFL-1.1); those are
+  listed by hand in the script's `EXTRA_COMPONENTS`.
+
 ## Design rules
 
 - **ViewModels stay thin.** Anything a web client would also need goes in Core.
