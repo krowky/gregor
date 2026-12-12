@@ -18,6 +18,13 @@ internal sealed class ProtobufSchema
     private readonly Dictionary<string, DescriptorProto> _messages = new(StringComparer.Ordinal);
     private readonly Dictionary<string, EnumDescriptorProto> _enums = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// Deepest message nesting decoded. Without a limit, a small payload for a self-referencing message type
+    /// (message Node { Node child = 1; }) recurses until the process dies with an uncatchable stack overflow.
+    /// The JSON written for nested messages is itself limited to 64 levels, so legitimate data never gets near this.
+    /// </summary>
+    internal const int MaxNesting = 64;
+
     private ProtobufSchema(FileDescriptorProto root, IEnumerable<FileDescriptorProto> files)
     {
         _root = root;
@@ -52,9 +59,15 @@ internal sealed class ProtobufSchema
             }
         }
         AddReferences(schema);
+        return Parse(schema.SchemaString, sources);
+    }
 
+    /// <summary>Parses .proto text; <paramref name="imports"/> maps import paths to already-normalized .proto text.</summary>
+    internal static ProtobufSchema Parse(string proto, Dictionary<string, string>? imports = null)
+    {
+        var sources = imports is null ? new Dictionary<string, string>(StringComparer.Ordinal) : new(imports, StringComparer.Ordinal);
         const string rootName = "__gregor_root.proto";
-        sources[rootName] = Normalize(schema.SchemaString);
+        sources[rootName] = Normalize(proto);
 
         var set = new FileDescriptorSet { FileSystem = new InMemoryFileSystem(sources) };
         set.AddImportPath("");
@@ -85,16 +98,19 @@ internal sealed class ProtobufSchema
 
         using var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer))
-            WriteMessage(w, type, body[pos..]);
+            WriteMessage(w, type, body[pos..], depth: 1);
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     // Confluent wire format: zigzag varint count, then that many zigzag varint indexes. A single 0 means [0].
     private static List<int> ReadMessageIndexes(ReadOnlySpan<byte> data, ref int pos)
     {
-        var count = (int)ZigZag(ReadVarint(data, ref pos));
+        var count = ZigZag(ReadVarint(data, ref pos));
         if (count == 0) return [0];
-        var list = new List<int>(count);
+        // Every index takes at least one byte, so a count larger than what is left is corrupt
+        // (trusting it would allocate gigabytes for an 11-byte payload).
+        if (count < 0 || count > data.Length - pos) throw new InvalidDataException($"Invalid message index count {count}");
+        var list = new List<int>((int)count);
         for (var i = 0; i < count; i++) list.Add((int)ZigZag(ReadVarint(data, ref pos)));
         return list;
     }
@@ -106,8 +122,9 @@ internal sealed class ProtobufSchema
         return current;
     }
 
-    private void WriteMessage(Utf8JsonWriter w, DescriptorProto type, ReadOnlySpan<byte> data)
+    private void WriteMessage(Utf8JsonWriter w, DescriptorProto type, ReadOnlySpan<byte> data, int depth)
     {
+        if (depth > MaxNesting) throw new InvalidDataException($"Messages nested deeper than {MaxNesting} levels");
         // Collect values per field first: repeated fields may be spread out or packed.
         var values = new Dictionary<int, List<object?>>();
         var pos = 0;
@@ -125,10 +142,11 @@ internal sealed class ProtobufSchema
                 case 1: list.Add(Fixed64(field, BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(pos, 8)))); pos += 8; break;
                 case 5: list.Add(Fixed32(field, BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(pos, 4)))); pos += 4; break;
                 case 2:
-                    var len = (int)ReadVarint(data, ref pos);
-                    var chunk = data.Slice(pos, len).ToArray();
-                    pos += len;
-                    list.AddRange(LengthDelimited(field, chunk));
+                    var len = ReadVarint(data, ref pos);
+                    if (len > (ulong)(data.Length - pos)) throw new InvalidDataException($"Field {number} length {len} runs past the end of the message");
+                    var chunk = data.Slice(pos, (int)len).ToArray();
+                    pos += (int)len;
+                    list.AddRange(LengthDelimited(field, chunk, depth));
                     break;
                 default: throw new InvalidDataException($"Unsupported wire type {wireType} (field {number})");
             }
@@ -160,7 +178,7 @@ internal sealed class ProtobufSchema
         w.WriteEndObject();
     }
 
-    private IEnumerable<object?> LengthDelimited(FieldDescriptorProto? field, byte[] chunk)
+    private IEnumerable<object?> LengthDelimited(FieldDescriptorProto? field, byte[] chunk, int depth)
     {
         switch (field?.type)
         {
@@ -169,9 +187,9 @@ internal sealed class ProtobufSchema
             case FieldDescriptorProto.Type.TypeBytes: return [Convert.ToBase64String(chunk)];
             case FieldDescriptorProto.Type.TypeMessage:
                 var nested = _messages[field.TypeName];
-                if (IsMapEntry(nested)) return [MapEntry(nested, chunk)];
-                if (field.TypeName == ".google.protobuf.Timestamp") return [Timestamp(nested, chunk)];
-                return [new RawJson(MessageJson(nested, chunk))];
+                if (IsMapEntry(nested)) return [MapEntry(nested, chunk, depth + 1)];
+                if (field.TypeName == ".google.protobuf.Timestamp") return [Timestamp(nested, chunk, depth + 1)];
+                return [new RawJson(MessageJson(nested, chunk, depth + 1))];
             default:
                 // Packed repeated scalars.
                 var items = new List<object?>();
@@ -193,24 +211,24 @@ internal sealed class ProtobufSchema
         }
     }
 
-    private string MessageJson(DescriptorProto type, byte[] data)
+    private string MessageJson(DescriptorProto type, byte[] data, int depth)
     {
         using var buffer = new MemoryStream();
-        using (var w = new Utf8JsonWriter(buffer)) WriteMessage(w, type, data);
+        using (var w = new Utf8JsonWriter(buffer)) WriteMessage(w, type, data, depth);
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    private KeyValuePair<string, object?> MapEntry(DescriptorProto entry, byte[] data)
+    private KeyValuePair<string, object?> MapEntry(DescriptorProto entry, byte[] data, int depth)
     {
-        using var doc = JsonDocument.Parse(MessageJson(entry, data));
+        using var doc = JsonDocument.Parse(MessageJson(entry, data, depth));
         var key = doc.RootElement.TryGetProperty("key", out var k) ? k.ToString() : "";
         object? value = doc.RootElement.TryGetProperty("value", out var v) ? new RawJson(v.GetRawText()) : null;
         return new(key, value);
     }
 
-    private string Timestamp(DescriptorProto type, byte[] data)
+    private string Timestamp(DescriptorProto type, byte[] data, int depth)
     {
-        using var doc = JsonDocument.Parse(MessageJson(type, data));
+        using var doc = JsonDocument.Parse(MessageJson(type, data, depth));
         var seconds = doc.RootElement.TryGetProperty("seconds", out var s) ? s.GetInt64() : 0;
         var nanos = doc.RootElement.TryGetProperty("nanos", out var n) ? n.GetInt32() : 0;
         return DateTimeOffset.FromUnixTimeSeconds(seconds).AddTicks(nanos / 100).ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
@@ -259,7 +277,8 @@ internal sealed class ProtobufSchema
             case bool b: w.WriteBooleanValue(b); break;
             case double d: w.WriteNumberValue(d); break;
             // JSON numbers lose precision above 2^53; write those as strings (as proto3 JSON does for 64-bit ints).
-            case long l when Math.Abs(l) <= (1L << 53): w.WriteNumberValue(l); break;
+            // Range check, not Math.Abs: Math.Abs(long.MinValue) throws.
+            case long l when l is >= -(1L << 53) and <= 1L << 53: w.WriteNumberValue(l); break;
             case long l: w.WriteStringValue(l.ToString()); break;
             case ulong u when u <= (1UL << 53): w.WriteNumberValue(u); break;
             case ulong u: w.WriteStringValue(u.ToString()); break;
@@ -273,6 +292,7 @@ internal sealed class ProtobufSchema
         ulong result = 0;
         for (var shift = 0; shift < 64; shift += 7)
         {
+            if (pos >= data.Length) throw new InvalidDataException("Truncated varint");
             var b = data[pos++];
             result |= (ulong)(b & 0x7F) << shift;
             if ((b & 0x80) == 0) return result;

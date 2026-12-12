@@ -12,6 +12,7 @@ Add a connection: `localhost:9092`, Schema Registry `http://localhost:8081`.
 ## Tests
 
 ```bash
+dotnet test --project tests/Gregor.Core.Tests    # unit + property tests for Core, no broker needed (~10 s)
 docker compose up -d
 dotnet run --project tests/Gregor.E2E            # reseeds test data, then ~50 end-to-end checks
 dotnet run --project tests/Gregor.Screenshots    # renders every screen headlessly → ./screenshots
@@ -22,6 +23,19 @@ paging, Browse unconsumed, produce, exact and edited re-send, consumer-group lag
 active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallback without a registry. Set
 `GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
 
+### Core property tests
+
+`tests/Gregor.Core.Tests` (xUnit v3 + [CsCheck](https://github.com/AnthonyLloyd/CsCheck)) feeds the payload decoders
+generated input: random bytes, plausible Protobuf field soup, and valid Protobuf / Avro messages with bytes flipped,
+inserted or cut off. It checks that decoding never throws or blows up memory, that valid UTF-8 and JSON are always
+recognised, and that valid messages (and edited Avro values) decode to exactly what was encoded. The Schema Registry
+is faked with NSubstitute.
+
+- A failure prints a seed. Reproduce it with `CsCheck_Seed=<seed> dotnet test --project tests/Gregor.Core.Tests`.
+- Property tests fix their iteration count; for a longer hunt, raise `iter:` locally (or use `time:` seconds).
+- CsCheck's `Gen.Char` is ASCII only: use `TestSupport.Unicode(...)` for text so multi-byte UTF-8 is exercised.
+- A stack overflow can't be caught, so it shows up as a crashed test host ("Stack overflow."), not a failed test.
+
 ## Layout
 
 ```
@@ -30,6 +44,7 @@ src/
   Gregor.Desktop   Avalonia app (MVVM, CommunityToolkit.Mvvm), calls Core in-process
   Gregor.Api       ASP.NET Core (REST + SignalR) over the same Core, for a future web UI
 tests/
+  Gregor.Core.Tests   unit + property tests for Core (no broker)
   Gregor.E2E          end-to-end checks against the docker-compose cluster
   Gregor.Screenshots  headless renders of every screen
 scripts/seed-test-data.sh
