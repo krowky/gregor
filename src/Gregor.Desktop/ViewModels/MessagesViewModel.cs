@@ -22,6 +22,10 @@ public partial class MessagesViewModel(
     private ClusterConnection? _connection;
     private IReadOnlyDictionary<int, long>? _unconsumedStarts;
     private BrowseStats? _lastStats;
+    /// <summary>The query behind the rows on screen; Load older continues it, whatever the query bar says now.</summary>
+    private BrowseRequest? _pagedRequest;
+    /// <summary>Changes whenever another topic or cluster is opened, so late answers for the previous one are dropped.</summary>
+    private int _openGeneration;
     private List<int> _partitionIds = [];
 
     /// <summary>Replaced as a whole after each read (one notification instead of one per row — matters at 100k rows).</summary>
@@ -97,19 +101,16 @@ public partial class MessagesViewModel(
 
     public void SetConnection(ClusterConnection? connection)
     {
-        _browseCts?.Cancel();
+        Close();
         _connection = connection;
         Topic = null;
-        Messages = [];
-        Summary = "";
-        Error = null;
         ClearUnconsumedState();
     }
 
     public async Task OpenTopicAsync(TopicInfo topic)
     {
         ClearUnconsumedState();
-        await LoadTopicAsync(topic);
+        if (!await LoadTopicAsync(topic)) return;
         if (StartFrom == StartFrom.Offset) StartFrom = StartFrom.Newest;
         await BrowseAsync();
     }
@@ -117,7 +118,7 @@ public partial class MessagesViewModel(
     /// <summary>"Browse unconsumed" from Consumer groups: start each partition at the group's next offset.</summary>
     public async Task OpenUnconsumedAsync(TopicInfo topic, string groupId, IReadOnlyDictionary<int, long> startOffsets)
     {
-        await LoadTopicAsync(topic);
+        if (!await LoadTopicAsync(topic)) return;
         _unconsumedStarts = startOffsets;
         UnconsumedBanner = $"Not yet consumed by {groupId} — each partition starts at the group's committed offset.";
         SelectedPartitionIndex = 0;
@@ -126,20 +127,49 @@ public partial class MessagesViewModel(
         await BrowseAsync();
     }
 
-    private async Task LoadTopicAsync(TopicInfo topic)
+    /// <summary>Stops reading and empties the screen, so nothing of the previous topic or cluster can show up later.</summary>
+    private void Close()
     {
-        Topic = topic;
+        _openGeneration++;
+        _browseCts?.Cancel();
+        _browseCts = null; // the read still winding down no longer owns the screen
+        IsBrowsing = false;
+        CanLoadOlder = false;
+        _lastStats = null;
+        _pagedRequest = null;
+        Messages = [];
         SelectedMessage = null;
+        Summary = "";
+        Error = null;
+    }
+
+    /// <returns>false when another topic or cluster was opened while the partition list was loading.</returns>
+    private async Task<bool> LoadTopicAsync(TopicInfo topic)
+    {
+        Close();
+        var generation = _openGeneration;
+        Topic = topic;
+        // Usable right away (partitions 0..n-1); the real list replaces it when it arrives.
+        SetPartitions(Enumerable.Range(0, topic.PartitionCount).ToList());
+        if (_connection is null) return true;
+        try
+        {
+            var ids = (await clusters.GetPartitionsAsync(_connection.Id, topic.Name)).Select(p => p.Partition).ToList();
+            if (generation != _openGeneration) return false;
+            if (!ids.SequenceEqual(_partitionIds)) SetPartitions(ids);
+        }
+        catch { /* keep 0..n-1 */ }
+        return generation == _openGeneration;
+    }
+
+    private void SetPartitions(List<int> ids)
+    {
+        SelectedPartitionIndex = 0; // before the list changes, so the selection never points past it
+        _partitionIds = ids;
         PartitionOptions.Clear();
         PartitionOptions.Add(AllPartitions);
-        _partitionIds = Enumerable.Range(0, topic.PartitionCount).ToList();
-        if (_connection is not null)
-        {
-            try { _partitionIds = (await clusters.GetPartitionsAsync(_connection.Id, topic.Name)).Select(p => p.Partition).ToList(); }
-            catch { /* fall back to 0..n-1 */ }
-        }
-        foreach (var p in _partitionIds) PartitionOptions.Add($"Partition {p}");
-        SelectedPartitionIndex = 0;
+        foreach (var p in ids) PartitionOptions.Add($"Partition {p}");
+        SelectedPartitionIndex = 0; // again: clearing the list makes the bound ComboBox report -1
     }
 
     [RelayCommand]
@@ -180,7 +210,7 @@ public partial class MessagesViewModel(
     private async Task RunBrowseAsync(bool olderPage)
     {
         if (_connection is null || Topic is null) return;
-        if (olderPage && _lastStats is null) return;
+        if (olderPage && (_lastStats is null || _pagedRequest is null)) return;
 
         _browseCts?.Cancel();
         var cts = _browseCts = new CancellationTokenSource();
@@ -197,13 +227,17 @@ public partial class MessagesViewModel(
         Summary = olderPage ? "Loading older messages…" : $"Reading {Topic.Name}…";
 
         BrowseStats? stats = null;
-        var request = BuildRequest(olderPage) with
+        var query = olderPage ? _pagedRequest! with { EndBefore = _lastStats!.OlderPageBounds(_partitionIds) } : BuildRequest();
+        var noun = string.IsNullOrWhiteSpace(query.Filter) ? "messages" : "matches";
+        // Progress comes from the reading thread; Progress<T> hands it to the UI thread (this method's context).
+        IProgress<(int Scanned, int Matched)> progress = new Progress<(int Scanned, int Matched)>(p =>
+        {
+            if (cts == _browseCts) Summary = $"Scanning… {p.Scanned:N0} scanned · {p.Matched:N0} {noun}";
+        });
+        var request = query with
         {
             OnCompleted = s => stats = s,
-            OnProgress = (scannedSoFar, matched) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-            {
-                if (cts == _browseCts) Summary = $"Scanning… {scannedSoFar:N0} scanned · {matched:N0} {(string.IsNullOrWhiteSpace(Filter) ? "messages" : "matches")}";
-            }),
+            OnProgress = (scannedSoFar, matched) => progress.Report((scannedSoFar, matched)),
         };
         var batch = new List<KafkaMessage>();
 
@@ -224,8 +258,9 @@ public partial class MessagesViewModel(
             if (!olderPage) SelectedMessage = Messages.FirstOrDefault();
 
             _lastStats = stats;
+            if (!olderPage) _pagedRequest = query;
             CanLoadOlder = request.StartFrom == StartFrom.Newest && stats is { HasOlder: true };
-            Summary = BuildSummary(stats, olderPage, batch.Count);
+            Summary = BuildSummary(query, stats, olderPage, batch.Count);
         }
         catch (OperationCanceledException)
         {
@@ -250,17 +285,10 @@ public partial class MessagesViewModel(
         }
     }
 
-    private BrowseRequest BuildRequest(bool olderPage)
+    private BrowseRequest BuildRequest()
     {
         int? partition = SelectedPartitionIndex > 0 ? _partitionIds[SelectedPartitionIndex - 1] : null;
         var limit = (int)(Limit ?? 500);
-
-        if (olderPage)
-            return new BrowseRequest
-            {
-                ClusterId = _connection!.Id, Topic = Topic!.Name, StartFrom = StartFrom.Newest, Partition = partition, Limit = limit,
-                Filter = Filter, MaxScanned = MaxScanned, EndBefore = _lastStats!.OlderPageBounds(_partitionIds),
-            };
 
         var request = new BrowseRequest
         {
@@ -280,13 +308,13 @@ public partial class MessagesViewModel(
         };
     }
 
-    private string BuildSummary(BrowseStats? stats, bool olderPage, int added)
+    private string BuildSummary(BrowseRequest query, BrowseStats? stats, bool olderPage, int added)
     {
-        var order = StartFrom == StartFrom.Newest || olderPage ? "newest first" : "oldest first";
-        var scanned = !string.IsNullOrWhiteSpace(Filter) && stats is not null ? $" · {stats.Scanned:N0} scanned" : "";
+        var order = query.StartFrom == StartFrom.Newest ? "newest first" : "oldest first";
+        var scanned = !string.IsNullOrWhiteSpace(query.Filter) && stats is not null ? $" · {stats.Scanned:N0} scanned" : "";
         var older = olderPage && added == 0 ? " · no older messages" : "";
         var capped = stats is not null && stats.Scanned >= MaxScanned ? $" · stopped at the {MaxScanned:N0}-message scan limit" : "";
-        var noun = string.IsNullOrWhiteSpace(Filter)
+        var noun = string.IsNullOrWhiteSpace(query.Filter)
             ? (Messages.Count == 1 ? "message" : "messages")
             : (Messages.Count == 1 ? "match" : "matches");
         return $"{Messages.Count:N0} {noun}{scanned} · {order}{older}{capped}";

@@ -54,22 +54,32 @@ Browsing and resets are tested the same way, without a broker:
 ### ViewModel property tests
 
 `tests/Gregor.Desktop.Tests` drives ViewModels the way the window does (set properties, run commands only when they
-can execute) with random sequences of steps, and checks invariants after every step. So far it covers the reset-offsets
-dialog: user input, Apply/Undo clicks, server answers arriving in any order or failing, other consumers committing or
-joining, and time passing. A failure prints the shortest sequence of steps it found and a seed.
+can execute) with random sequences of steps, and checks invariants after every step. A failure prints the shortest
+sequence of steps it found and a seed.
+
+- Reset-offsets dialog: user input, Apply/Undo clicks, server answers arriving in any order or failing, other consumers
+  committing or joining, and time passing.
+- Messages screen: opening topics, switching clusters, changing the query, Browse, Load older, Stop and row selection,
+  while reads deliver, finish or fail in any order. The grid may only show the cluster, topic and query on screen,
+  never a message twice, and exactly what was read once reading is done; Load older continues the query on screen.
 
 - `FakeCluster` is a scriptable `IClusterService`: each call waits until the test answers or fails it, so replies can
   be reordered. It applies resets with the same rules as `ClusterService` (blocker, stale-preview refusal).
+- `FakeBrowser` is a scriptable `IMessageBrowser` whose reads the test drives message by message (`FakeTopics` serves
+  partition lists the same way). Its streams resume on the UI loop, not the thread pool (so not `ReadAllAsync`).
 - `UiLoop` is a single-threaded `SynchronizationContext` standing in for the UI thread; `Drain()` runs everything
   posted so far, so a test step ends with the ViewModel idle.
+- Commands are run through `ExecuteAsync` and their tasks checked, so an exception that would crash the app fails the
+  test instead of depending on where it gets rethrown.
 - Time comes from `FakeTimeProvider`, so debounces run when the test advances the clock, not on a real timer.
 - A fixed bug gets a regression `[Fact]` with the shortest sequence that found it.
 
 **Testability rule:** time comes from `TimeProvider` through DI (`TimeProvider.System` is registered in
 `AddGregorCore`), never `DateTime.Now`/`DateTimeOffset.UtcNow` or `Task.Delay` without a `TimeProvider`. Kafka clients
 come from `IKafkaClientFactory`, so Core runs against any implementation of the Confluent client interfaces. Logic that
-needs no broker (like `ResetTargets`) is a plain function. Dependencies are required constructor parameters; don't add
-optional parameters or members that exist only for tests.
+needs no broker (like `ResetTargets`) is a plain function. ViewModels don't touch Avalonia's `Dispatcher`: they continue
+on the UI thread's `SynchronizationContext` (`await`, `Progress<T>`). Dependencies are required constructor parameters;
+don't add optional parameters or members that exist only for tests.
 
 ## Layout
 
