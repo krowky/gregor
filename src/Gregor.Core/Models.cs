@@ -173,9 +173,57 @@ public sealed record ProduceRequest(
     IReadOnlyDictionary<string, string>? Headers = null,
     int? Partition = null)
 {
+    /// <summary>
+    /// With a schema id, <see cref="Value"/> (JSON) is encoded for that Schema Registry schema before sending:
+    /// Avro is converted to Avro binary; JSON Schema is sent as JSON. (Protobuf editing is not supported.)
+    /// </summary>
+    public int? ValueSchemaId { get; init; }
+
     /// <summary>When set, sent as-is instead of the UTF-8 <see cref="Key"/>/<see cref="Value"/> (exact re-send of binary/Avro messages).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawKey { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawValue { get; init; }
 }
 
 public sealed record ProduceResult(string Topic, int Partition, long Offset, DateTimeOffset Timestamp);
+
+public enum ResetStrategy { Earliest, Latest, ToOffset, ToTimestamp, ShiftBy, Explicit }
+
+/// <summary>Where to move a consumer group's committed offsets for one topic.</summary>
+public sealed record ResetOffsetsRequest
+{
+    public required Guid ClusterId { get; init; }
+    public required string GroupId { get; init; }
+    public required string Topic { get; init; }
+    public ResetStrategy Strategy { get; init; } = ResetStrategy.Latest;
+    /// <summary>ToOffset: the offset for every selected partition.</summary>
+    public long? Offset { get; init; }
+    public DateTimeOffset? Timestamp { get; init; }
+    /// <summary>ShiftBy: negative = re-process that many messages, positive = skip ahead.</summary>
+    public long? Shift { get; init; }
+    /// <summary>Explicit: exact offset per partition (-1 = remove the commit). Used by Undo.</summary>
+    public IReadOnlyDictionary<int, long>? Offsets { get; init; }
+    /// <summary>Partitions to change; null = all partitions of the topic.</summary>
+    public IReadOnlyList<int>? Partitions { get; init; }
+}
+
+/// <param name="Current">-1 when the group has no commit on this partition.</param>
+/// <param name="New">-1 means the commit will be removed (only from Undo).</param>
+public sealed record ResetPreviewRow(int Partition, long Current, long New, long Low, long High)
+{
+    public long LagBefore => Current < 0 ? High - Low : Math.Max(0, High - Current);
+    public long LagAfter => New < 0 ? High - Low : Math.Max(0, High - New);
+    /// <summary>Positive = messages that will be processed again; negative = messages that will be skipped.</summary>
+    public long Delta => LagAfter - LagBefore;
+    public bool Changes => New != Current;
+}
+
+/// <param name="Blocker">Why the reset can't be applied now (e.g. active members), or null.</param>
+public sealed record ResetPreview(string GroupId, string Topic, string GroupState, int MemberCount, IReadOnlyList<ResetPreviewRow> Rows, string? Blocker)
+{
+    public long Reprocessed => Rows.Where(r => r.Delta > 0).Sum(r => r.Delta);
+    public long Skipped => -Rows.Where(r => r.Delta < 0).Sum(r => r.Delta);
+    public bool CanApply => Blocker is null && Rows.Any(r => r.Changes);
+}
+
+/// <summary>Result of an applied reset, with the previous offsets so it can be undone.</summary>
+public sealed record ResetResult(ResetPreview Applied, IReadOnlyDictionary<int, long> PreviousOffsets, DateTimeOffset AppliedAt, string AuditLogPath);

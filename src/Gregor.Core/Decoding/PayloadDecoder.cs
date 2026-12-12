@@ -13,7 +13,7 @@ namespace Gregor.Core.Decoding;
 /// Best-effort decoding, in order:
 /// Confluent wire format (magic 0 + 4-byte schema id) → Avro / JSON Schema via Schema Registry when configured;
 /// otherwise JSON → UTF-8 text → hex.
-/// Protobuf is recognised (schema id shown) but not decoded in v1: that needs the .proto descriptors.
+/// Protobuf is decoded from the .proto text stored in the registry (no generated classes needed).
 /// </summary>
 public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPayloadDecoder
 {
@@ -104,7 +104,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
                 case SchemaType.Json:
                     return DecodePlain(body, PayloadFormat.JsonSchema, schemaId);
                 case SchemaType.Protobuf:
-                    return new DecodedPayload(PayloadFormat.Protobuf, $"<protobuf, schema {schemaId}> {ToHex(body)}", schemaId);
+                    return new DecodedPayload(PayloadFormat.Protobuf, schema.Protobuf!.ToJson(body), schemaId);
                 default:
                     return null;
             }
@@ -114,6 +114,37 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
             return new DecodedPayload(PayloadFormat.SchemaRegistry, $"<schema {schemaId}: decode failed: {ex.Message}> {ToHex(body)}", schemaId);
         }
     }
+
+    /// <summary>
+    /// Encodes JSON for a registry schema in Confluent wire format (magic 0 + schema id + payload).
+    /// Avro: JSON → Avro binary. JSON Schema: the JSON itself. Throws FormatException with a readable message.
+    /// </summary>
+    public byte[] EncodeForSchema(int schemaId, string json)
+    {
+        if (registry is null) throw new InvalidOperationException("No Schema Registry configured for this cluster.");
+        var schema = SchemaCache.GetOrAdd((registry, schemaId), key => new Lazy<RegisteredSchema>(() => RegisteredSchema.Load(key.Item1, key.Item2))).Value;
+        byte[] payload = schema.Type switch
+        {
+            SchemaType.Avro => AvroEncoder.Encode(schema.AvroSchema!, json),
+            SchemaType.Json => ValidJsonBytes(json),
+            _ => throw new NotSupportedException($"Editing {schema.Type} values is not supported; re-send the original bytes instead."),
+        };
+        var framed = new byte[5 + payload.Length];
+        BinaryPrimitives.WriteInt32BigEndian(framed.AsSpan(1, 4), schemaId);
+        payload.CopyTo(framed, 5);
+        return framed;
+    }
+
+    private static byte[] ValidJsonBytes(string json)
+    {
+        using var _ = JsonDocument.Parse(json); // throws JsonException with position on invalid JSON
+        return Encoding.UTF8.GetBytes(json.Trim());
+    }
+
+    /// <summary>Avro schema for a registry id (cached), for re-encoding edited values.</summary>
+    internal Avro.Schema? GetAvroSchema(int schemaId)
+        => registry is null ? null
+         : SchemaCache.GetOrAdd((registry, schemaId), key => new Lazy<RegisteredSchema>(() => RegisteredSchema.Load(key.Item1, key.Item2))).Value.AvroSchema;
 
     internal static string ToHex(ReadOnlySpan<byte> bytes)
     {
@@ -126,15 +157,23 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
     {
         public SchemaType Type { get; private init; }
         public GenericDatumReader<object>? AvroReader { get; private init; }
+        public Avro.Schema? AvroSchema { get; private init; }
+        public ProtobufSchema? Protobuf { get; private init; }
 
         public static RegisteredSchema Load(ISchemaRegistryClient client, int id)
         {
             // Blocking is fine: called from the consume thread, once per schema id.
             var s = client.GetSchemaAsync(id).GetAwaiter().GetResult();
-            if (s.SchemaType != SchemaType.Avro) return new RegisteredSchema { Type = s.SchemaType };
-
-            var avro = Avro.Schema.Parse(s.SchemaString);
-            return new RegisteredSchema { Type = SchemaType.Avro, AvroReader = new GenericDatumReader<object>(avro, avro) };
+            switch (s.SchemaType)
+            {
+                case SchemaType.Avro:
+                    var avro = Avro.Schema.Parse(s.SchemaString);
+                    return new RegisteredSchema { Type = SchemaType.Avro, AvroSchema = avro, AvroReader = new GenericDatumReader<object>(avro, avro) };
+                case SchemaType.Protobuf:
+                    return new RegisteredSchema { Type = SchemaType.Protobuf, Protobuf = ProtobufSchema.Load(client, s) };
+                default:
+                    return new RegisteredSchema { Type = s.SchemaType };
+            }
         }
     }
 }
@@ -201,7 +240,9 @@ public sealed class PayloadDecoderFactory : IPayloadDecoderFactory, IDisposable
     private readonly ConcurrentDictionary<(string Url, string? User), CachedSchemaRegistryClient> _clients = new();
     private static readonly PayloadDecoder Plain = new();
 
-    public IPayloadDecoder Create(ClusterConnection connection)
+    public IPayloadDecoder Create(ClusterConnection connection) => CreateDecoder(connection);
+
+    public PayloadDecoder CreateDecoder(ClusterConnection connection)
     {
         if (string.IsNullOrWhiteSpace(connection.SchemaRegistryUrl)) return Plain;
 

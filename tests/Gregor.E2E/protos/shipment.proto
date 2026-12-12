@@ -1,0 +1,21 @@
+syntax = "proto3";
+package demo;
+option csharp_namespace = "Gregor.E2E.Proto";
+import "google/protobuf/timestamp.proto";
+
+message Shipment {
+  string id = 1;
+  int64 weight_grams = 2;
+  Status status = 3;
+  repeated string tags = 4;
+  map<string, int32> qty = 5;
+  google.protobuf.Timestamp shipped_at = 6;
+  Address to = 7;
+  repeated int32 boxes = 8;
+  double price = 9;
+  bool express = 10;
+  sint32 delta = 11;
+
+  message Address { string city = 1; string zip = 2; }
+  enum Status { UNKNOWN = 0; PACKED = 1; SHIPPED = 2; }
+}

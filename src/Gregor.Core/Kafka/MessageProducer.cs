@@ -4,7 +4,7 @@ using Confluent.Kafka;
 namespace Gregor.Core.Kafka;
 
 /// <summary>Produces UTF-8 key/value messages. Creates a producer per call — fine for a UI tool; pool it if you add bulk replay.</summary>
-public sealed class MessageProducer(KafkaClientFactory factory) : IMessageProducer
+public sealed class MessageProducer(KafkaClientFactory factory, Decoding.PayloadDecoderFactory decoders) : IMessageProducer
 {
     public async Task<ProduceResult> ProduceAsync(ProduceRequest request, CancellationToken ct = default)
     {
@@ -14,7 +14,9 @@ public sealed class MessageProducer(KafkaClientFactory factory) : IMessageProduc
         var message = new Message<byte[], byte[]>
         {
             Key = request.RawKey ?? (request.Key is null ? null! : Encoding.UTF8.GetBytes(request.Key)),
-            Value = request.RawValue ?? (request.Value is null ? null! : Encoding.UTF8.GetBytes(request.Value)),
+            Value = request.RawValue
+                ?? (request.ValueSchemaId is int id && request.Value is not null ? decoders.CreateDecoder(conn).EncodeForSchema(id, request.Value) : null)
+                ?? (request.Value is null ? null! : Encoding.UTF8.GetBytes(request.Value)),
             Headers = new Headers(),
         };
         foreach (var (k, v) in request.Headers ?? new Dictionary<string, string>())

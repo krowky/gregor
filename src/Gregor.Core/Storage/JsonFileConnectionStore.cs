@@ -25,11 +25,7 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
     public JsonFileConnectionStore(ISecretProtector secrets, string? path = null)
     {
         _secrets = secrets;
-        // GREGOR_CONFIG_DIR lets tests, screenshots or a portable install use their own folder.
-        var dir = Environment.GetEnvironmentVariable("GREGOR_CONFIG_DIR") is { Length: > 0 } custom
-            ? custom
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Gregor");
-        _path = path ?? Path.Combine(dir, "connections.json");
+        _path = path ?? Path.Combine(GregorPaths.ConfigDir, "connections.json");
     }
 
     public async Task<IReadOnlyList<ClusterConnection>> GetAllAsync(CancellationToken ct = default)
@@ -56,8 +52,27 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
     public async Task DeleteAsync(Guid id, CancellationToken ct = default)
     {
         await _lock.WaitAsync(ct);
-        try { await WriteAsync((await ReadAsync(ct)).Where(c => c.Id != id).ToList(), ct); }
+        try
+        {
+            var all = await ReadAsync(ct);
+            foreach (var c in all.Where(c => c.Id == id))
+            {
+                _secrets.Remove(SaslKey(c));
+                _secrets.Remove(RegistryKey(c));
+            }
+            await WriteAsync(all.Where(c => c.Id != id).ToList(), ct);
+        }
         finally { _lock.Release(); }
+    }
+
+    private static string SaslKey(ClusterConnection c) => $"{c.Id}/sasl";
+    private static string RegistryKey(ClusterConnection c) => $"{c.Id}/schema-registry";
+
+    // A secret that can't be read back (keychain locked, file moved to another OS) shouldn't make the whole list unreadable.
+    private string? TryUnprotect(string key, string stored)
+    {
+        try { return _secrets.Unprotect(key, stored); }
+        catch { return null; }
     }
 
     private async Task<List<ClusterConnection>> ReadAsync(CancellationToken ct)
@@ -67,8 +82,8 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
         var stored = await JsonSerializer.DeserializeAsync<List<ClusterConnection>>(stream, Options, ct) ?? [];
         return stored.Select(c => c with
         {
-            SaslPassword = c.SaslPassword is null ? null : _secrets.Unprotect(c.SaslPassword),
-            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : _secrets.Unprotect(c.SchemaRegistryPassword),
+            SaslPassword = c.SaslPassword is null ? null : TryUnprotect(SaslKey(c), c.SaslPassword),
+            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : TryUnprotect(RegistryKey(c), c.SchemaRegistryPassword),
         }).ToList();
     }
 
@@ -77,8 +92,8 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var protectedAll = all.Select(c => c with
         {
-            SaslPassword = c.SaslPassword is null ? null : _secrets.Protect(c.SaslPassword),
-            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : _secrets.Protect(c.SchemaRegistryPassword),
+            SaslPassword = c.SaslPassword is null ? null : _secrets.Protect(SaslKey(c), c.SaslPassword),
+            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : _secrets.Protect(RegistryKey(c), c.SchemaRegistryPassword),
         }).ToList();
 
         var tmp = _path + ".tmp";

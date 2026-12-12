@@ -5,6 +5,7 @@
     <PackageReference Include="Jint" Version="4.18.2" />
     <PackageReference Include="Confluent.SchemaRegistry" Version="2.16.0" />
     <PackageReference Include="Apache.Avro" Version="1.12.2" />
+    <PackageReference Include="protobuf-net.Reflection" Version="3.4.51" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
   </ItemGroup>

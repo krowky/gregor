@@ -124,4 +124,122 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
                 .ToList();
         }, ct);
     }
+
+    // ---------- Reset offsets ----------
+
+    public async Task<ResetPreview> PreviewResetAsync(ResetOffsetsRequest request, CancellationToken ct = default)
+    {
+        var conn = await factory.GetConnectionAsync(request.ClusterId, ct);
+        return await PreviewAsync(conn, request, ct);
+    }
+
+    public async Task<ResetResult> ApplyResetAsync(ResetOffsetsRequest request, ResetPreview confirmedPreview, CancellationToken ct = default)
+    {
+        var conn = await factory.GetConnectionAsync(request.ClusterId, ct);
+
+        // Re-check right before writing: the group must still be inactive and nobody may have committed since the preview.
+        var fresh = await PreviewAsync(conn, request, ct);
+        if (fresh.Blocker is not null) throw new InvalidOperationException(fresh.Blocker);
+        var changedSincePreview = confirmedPreview.Rows
+            .Where(r => fresh.Rows.FirstOrDefault(f => f.Partition == r.Partition)?.Current != r.Current)
+            .Select(r => r.Partition).ToList();
+        if (changedSincePreview.Count > 0)
+            throw new InvalidOperationException(
+                $"Committed offsets changed since the preview (partition {string.Join(", ", changedSincePreview)}). Review the new preview before applying.");
+
+        // Apply exactly what the user confirmed (e.g. "Latest" may have moved since).
+        var rows = confirmedPreview.Rows.Where(r => r.Changes).ToList();
+        using var admin = factory.CreateAdmin(conn);
+        var toCommit = rows.Where(r => r.New >= 0).Select(r => new TopicPartitionOffset(request.Topic, r.Partition, r.New)).ToList();
+        if (toCommit.Count > 0)
+            await admin.AlterConsumerGroupOffsetsAsync(
+                [new ConsumerGroupTopicPartitionOffsets(request.GroupId, toCommit)],
+                new AlterConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
+        var toDelete = rows.Where(r => r.New < 0).Select(r => new TopicPartition(request.Topic, r.Partition)).ToList();
+        if (toDelete.Count > 0)
+            await admin.DeleteConsumerGroupOffsetsAsync(request.GroupId, toDelete, new DeleteConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
+
+        var at = DateTimeOffset.UtcNow;
+        var log = Storage.GregorPaths.ResetAuditLog;
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        var entry = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            at,
+            cluster = conn.Name,
+            bootstrap = conn.BootstrapServers,
+            group = request.GroupId,
+            topic = request.Topic,
+            strategy = request.Strategy.ToString(),
+            partitions = rows.Select(r => new { partition = r.Partition, from = r.Current, to = r.New }),
+        });
+        await File.AppendAllTextAsync(log, entry + Environment.NewLine, ct);
+
+        return new ResetResult(confirmedPreview, rows.ToDictionary(r => r.Partition, r => r.Current), at, log);
+    }
+
+    private async Task<ResetPreview> PreviewAsync(ClusterConnection conn, ResetOffsetsRequest req, CancellationToken ct)
+    {
+        using var admin = factory.CreateAdmin(conn);
+
+        string state = "Unknown";
+        int members = 0;
+        try
+        {
+            var described = await admin.DescribeConsumerGroupsAsync([req.GroupId], new DescribeConsumerGroupsOptions { RequestTimeout = Timeout });
+            var g = described.ConsumerGroupDescriptions.Single();
+            state = g.State.ToString();
+            members = g.Members.Count;
+        }
+        catch (DescribeConsumerGroupsException) { /* group may not exist yet: a reset creates its commits */ }
+
+        var topic = admin.GetMetadata(req.Topic, Timeout).Topics.Single();
+        if (topic.Error.IsError) throw new KafkaException(topic.Error);
+        var partitions = topic.Partitions.Select(p => p.PartitionId)
+            .Where(p => req.Partitions is null || req.Partitions.Contains(p))
+            .Where(p => req.Strategy != ResetStrategy.Explicit || req.Offsets!.ContainsKey(p))
+            .Order().ToList();
+
+        var committedResult = await admin.ListConsumerGroupOffsetsAsync(
+            [new ConsumerGroupTopicPartitions(req.GroupId, partitions.Select(p => new TopicPartition(req.Topic, p)).ToList())],
+            new ListConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
+        var committed = committedResult.SelectMany(r => r.Partitions)
+            .ToDictionary(p => p.Partition.Value, p => p.Offset.Value >= 0 ? p.Offset.Value : -1L);
+
+        var rows = await Task.Run(() =>
+        {
+            using var consumer = factory.CreateBrowsingConsumer(conn);
+            Dictionary<int, long>? byTime = null;
+            if (req.Strategy == ResetStrategy.ToTimestamp)
+            {
+                var ts = new Timestamp((req.Timestamp ?? DateTimeOffset.UtcNow).UtcDateTime);
+                byTime = consumer.OffsetsForTimes(partitions.Select(p => new TopicPartitionTimestamp(req.Topic, p, ts)), Timeout)
+                    .ToDictionary(o => o.Partition.Value, o => o.Offset.Value);
+            }
+
+            return partitions.Select(p =>
+            {
+                var w = consumer.QueryWatermarkOffsets(new TopicPartition(req.Topic, p), Timeout);
+                long low = w.Low.Value, high = w.High.Value;
+                var current = committed.GetValueOrDefault(p, -1);
+                long next = req.Strategy switch
+                {
+                    ResetStrategy.Earliest => low,
+                    ResetStrategy.Latest => high,
+                    ResetStrategy.ToOffset => Math.Clamp(req.Offset ?? low, low, high),
+                    ResetStrategy.ToTimestamp => byTime![p] < 0 ? high : Math.Clamp(byTime[p], low, high),
+                    ResetStrategy.ShiftBy => Math.Clamp((current < 0 ? low : current) + (req.Shift ?? 0), low, high),
+                    ResetStrategy.Explicit => req.Offsets![p] < 0 ? -1 : Math.Clamp(req.Offsets[p], low, high),
+                    _ => current,
+                };
+                return new ResetPreviewRow(p, current, next, low, high);
+            }).ToList();
+        }, ct);
+
+        string? blocker = members > 0
+            ? $"{req.GroupId} has {members} active member{(members == 1 ? "" : "s")}. Stop its consumers first: Kafka only allows resetting the offsets of an inactive group."
+            : rows.Count == 0 ? "No partitions selected." : null;
+
+        return new ResetPreview(req.GroupId, req.Topic, state, members, rows, blocker);
+    }
 }
+

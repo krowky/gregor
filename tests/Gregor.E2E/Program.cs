@@ -180,6 +180,110 @@ Check("no SR → schema id + hex", raw.Any(m => m.Value.Format == PayloadFormat.
 // Connection test
 Check("test connection", await clusters.TestConnectionAsync(conn) == 1);
 
+// ================= v2 =================
+
+// --- Protobuf via Schema Registry (produced with Confluent's serializer + generated classes) ---
+var protoTopic = $"shipments-proto-{DateTime.UtcNow:HHmmss}";
+using (var srClient2 = new Confluent.SchemaRegistry.CachedSchemaRegistryClient(new Confluent.SchemaRegistry.SchemaRegistryConfig { Url = "http://localhost:8081" }))
+using (var protoProducer = new Confluent.Kafka.ProducerBuilder<string, Gregor.E2E.Proto.Shipment>(new Confluent.Kafka.ProducerConfig { BootstrapServers = "localhost:9092" })
+    .SetValueSerializer(new Confluent.SchemaRegistry.Serdes.ProtobufSerializer<Gregor.E2E.Proto.Shipment>(srClient2)).Build())
+{
+    for (int i = 1; i <= 3; i++)
+    {
+        var sh = new Gregor.E2E.Proto.Shipment
+        {
+            Id = $"sh-{i}", WeightGrams = 9_007_199_254_740_993L * (i == 3 ? 1 : 0) + i * 1500, Express = i == 2, Price = i * 10.5, Delta = -i,
+            Status = i == 2 ? Gregor.E2E.Proto.Shipment.Types.Status.Shipped : Gregor.E2E.Proto.Shipment.Types.Status.Packed,
+            To = new Gregor.E2E.Proto.Shipment.Types.Address { City = i == 2 ? "Prague" : "Brno", Zip = "11000" },
+            ShippedAt = Google.Protobuf.WellKnownTypes.Timestamp.FromDateTimeOffset(new DateTimeOffset(2026, 12, 11, 22, 0, i, TimeSpan.Zero)),
+        };
+        sh.Tags.Add(["fragile", $"t{i}"]); sh.Qty.Add("A-1", i); sh.Qty.Add("B-2", 10 * i); sh.Boxes.Add([1, 2, i]);
+        await protoProducer.ProduceAsync(protoTopic, new Confluent.Kafka.Message<string, Gregor.E2E.Proto.Shipment> { Key = $"sh-{i}", Value = sh });
+    }
+}
+var protoMsgs = await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = protoTopic, StartFrom = StartFrom.Oldest });
+var sh2 = protoMsgs.FirstOrDefault(m => m.Key.Display == "sh-2");
+Check("Protobuf decoded to JSON", protoMsgs.Count == 3 && protoMsgs.All(m => m.Value.Format == PayloadFormat.Protobuf) && sh2 is not null
+    && sh2.Value.Text.Contains("\"status\":\"SHIPPED\"") && sh2.Value.Text.Contains("\"to\":{\"city\":\"Prague\",\"zip\":\"11000\"}")
+    && sh2.Value.Text.Contains("\"qty\":{\"A-1\":2,\"B-2\":20}") && sh2.Value.Text.Contains("\"boxes\":[1,2,2]")
+    && sh2.Value.Text.Contains("\"shipped_at\":\"2026-12-11T22:00:02.000Z\"") && sh2.Value.Text.Contains("\"delta\":-2") && sh2.Value.Text.Contains("\"express\":true"),
+    sh2?.Value.Text);
+var sh3 = protoMsgs.First(m => m.Key.Display == "sh-3");
+Check("Protobuf int64 beyond 2^53 kept exact (as string)", sh3.Value.Text.Contains("\"weight_grams\":\"9007199254745493\""), sh3.Value.Text[..80]);
+var protoFiltered = await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = protoTopic, StartFrom = StartFrom.Oldest, Filter = "value.status === 'SHIPPED' && value.to.city === 'Prague' && value.qty['B-2'] === 20" });
+Check("JS filter on Protobuf fields", protoFiltered.Count == 1 && protoFiltered[0].Key.Display == "sh-2", $"got {protoFiltered.Count}");
+
+// --- Editing an Avro value on re-send: JSON → Avro with the same schema ---
+var edited = third!.Value.Display.Replace("301.5", "999.25").Replace("\"manual review\"", "null").Replace("\"CZK\"", "\"EUR\"");
+var editedResult = await producer.ProduceAsync(new ProduceRequest(conn.Id, avroTopic, "pay-3-edited", edited) { ValueSchemaId = third.Value.SchemaId });
+var editedBack = (await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = avroTopic, StartFrom = StartFrom.Offset, Partition = editedResult.Partition, Offset = editedResult.Offset }))[0];
+Check("edited Avro re-encodes with the same schema", editedBack.Value.Format == PayloadFormat.Avro && editedBack.Value.SchemaId == third.Value.SchemaId
+    && editedBack.Value.Text == """{"id":"pay-3","amount":999.25,"currency":"EUR","tags":["card","batch-3"],"note":null}""", editedBack.Value.Text);
+string? avroError = null;
+try { await producer.ProduceAsync(new ProduceRequest(conn.Id, avroTopic, "bad", edited.Replace("\"EUR\"", "\"USD\"")) { ValueSchemaId = third.Value.SchemaId }); }
+catch (FormatException ex) { avroError = ex.Message; }
+Check("invalid Avro edit is rejected with a clear message", avroError == "value.currency must be one of: CZK, EUR.", avroError);
+string? missingError = null;
+try { await producer.ProduceAsync(new ProduceRequest(conn.Id, avroTopic, "bad", """{"id":"x","amount":1,"currency":"CZK"}""") { ValueSchemaId = third.Value.SchemaId }); }
+catch (FormatException ex) { missingError = ex.Message; }
+Check("missing required Avro field is rejected", missingError == "value.tags is required by the schema.", missingError);
+var jsEdited = await producer.ProduceAsync(new ProduceRequest(conn.Id, avroTopic, "js-2", """{"id":"js-2","ok":false}""") { ValueSchemaId = js!.Value.SchemaId });
+var jsBack = (await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = avroTopic, StartFrom = StartFrom.Offset, Partition = jsEdited.Partition, Offset = jsEdited.Offset }))[0];
+Check("edited JSON Schema value keeps its schema", jsBack.Value.Format == PayloadFormat.JsonSchema && jsBack.Value.SchemaId == js.Value.SchemaId && jsBack.Value.Text == """{"id":"js-2","ok":false}""");
+
+// --- Reset offsets ---
+var beforeReset = await clusters.GetConsumerGroupDetailsAsync(conn.Id, "billing-service");
+var resetReq = new ResetOffsetsRequest { ClusterId = conn.Id, GroupId = "billing-service", Topic = "orders", Strategy = ResetStrategy.Earliest };
+var preview = await clusters.PreviewResetAsync(resetReq);
+Check("reset preview: earliest, nothing changed yet", preview.CanApply && preview.Rows.All(r => r.New == r.Low) && preview.Reprocessed == 120 - 0 + 0 && (await clusters.GetConsumerGroupDetailsAsync(conn.Id, "billing-service")).TotalLag == beforeReset.TotalLag,
+    $"reprocess {preview.Reprocessed}, skip {preview.Skipped}");
+var applied = await clusters.ApplyResetAsync(resetReq, preview);
+var afterReset = await clusters.GetConsumerGroupDetailsAsync(conn.Id, "billing-service");
+Check("reset applied: whole topic is lag", afterReset.TotalLag == afterReset.Partitions.Sum(p => p.HighOffset - p.LowOffset), $"lag {afterReset.TotalLag}");
+var undoReq = resetReq with { Strategy = ResetStrategy.Explicit, Offsets = applied.PreviousOffsets };
+await clusters.ApplyResetAsync(undoReq, await clusters.PreviewResetAsync(undoReq));
+var afterUndo = await clusters.GetConsumerGroupDetailsAsync(conn.Id, "billing-service");
+Check("undo restores the previous offsets", afterUndo.Partitions.Select(p => (p.Partition, p.CommittedOffset)).SequenceEqual(beforeReset.Partitions.Select(p => (p.Partition, p.CommittedOffset))),
+    string.Join(" ", afterUndo.Partitions.Select(p => $"p{p.Partition}:{p.CommittedOffset}")));
+var shift = await clusters.PreviewResetAsync(resetReq with { Strategy = ResetStrategy.ShiftBy, Shift = -10, Partitions = [1] });
+Check("shift-by preview on one partition", shift.Rows.Count == 1 && shift.Rows[0].New == 8 && shift.Reprocessed == 10, $"p1 → {shift.Rows.FirstOrDefault()?.New}");
+var stale = await clusters.PreviewResetAsync(resetReq with { Strategy = ResetStrategy.Latest });
+await clusters.ApplyResetAsync(resetReq with { Strategy = ResetStrategy.ToOffset, Offset = 5, Partitions = [0] }, await clusters.PreviewResetAsync(resetReq with { Strategy = ResetStrategy.ToOffset, Offset = 5, Partitions = [0] }));
+string? staleError = null;
+try { await clusters.ApplyResetAsync(resetReq with { Strategy = ResetStrategy.Latest }, stale); } catch (InvalidOperationException ex) { staleError = ex.Message; }
+Check("stale preview is refused", staleError?.Contains("changed since the preview") == true, staleError);
+await clusters.ApplyResetAsync(undoReq, await clusters.PreviewResetAsync(undoReq)); // back to the seeded state
+var audit = File.ReadAllLines(Gregor.Core.Storage.GregorPaths.ResetAuditLog);
+Check("audit log records each reset with previous offsets", audit.Length >= 4 && audit[^1].Contains("\"group\":\"billing-service\"") && audit[^1].Contains("\"from\""), $"{audit.Length} entries");
+
+// Active group: Kafka refuses, Gregor explains before trying
+using (var active = new Confluent.Kafka.ConsumerBuilder<byte[], byte[]>(new Confluent.Kafka.ConsumerConfig { BootstrapServers = "localhost:9092", GroupId = "active-group", AutoOffsetReset = Confluent.Kafka.AutoOffsetReset.Earliest }).Build())
+{
+    active.Subscribe("orders");
+    var until = DateTime.UtcNow.AddSeconds(20);
+    while (active.Assignment.Count == 0 && DateTime.UtcNow < until) active.Consume(TimeSpan.FromMilliseconds(200));
+    var activeReq = new ResetOffsetsRequest { ClusterId = conn.Id, GroupId = "active-group", Topic = "orders", Strategy = ResetStrategy.Earliest };
+    var activePreview = await clusters.PreviewResetAsync(activeReq);
+    string? activeError = null;
+    try { await clusters.ApplyResetAsync(activeReq, activePreview with { Blocker = null }); } catch (InvalidOperationException ex) { activeError = ex.Message; }
+    Check("active group: blocked with explanation", !activePreview.CanApply && activePreview.Blocker!.Contains("active member") && activeError is not null, activePreview.Blocker);
+    active.Close();
+}
+
+// --- OS keychain (Linux Secret Service), only when a keyring is running ---
+if (Environment.GetEnvironmentVariable("GREGOR_TEST_KEYRING") == "1")
+{
+    var kcPath = Path.Combine(Path.GetTempPath(), $"gregor-kc-{Guid.NewGuid():N}.json");
+    var kcStore = new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), kcPath);
+    var secretConn = new ClusterConnection { Name = "secure", BootstrapServers = "x:9092", SecurityProtocol = SecurityProtocolKind.SaslSsl, SaslMechanism = SaslMechanismKind.ScramSha512, SaslUsername = "u", SaslPassword = "s3cr3t-🔑" };
+    await kcStore.SaveAsync(secretConn);
+    var fileText = File.ReadAllText(kcPath);
+    var readBack = await new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), kcPath).GetAsync(secretConn.Id);
+    Check("keychain: password not in file, read back intact", !fileText.Contains("s3cr3t") && fileText.Contains("secret-service:") && readBack?.SaslPassword == "s3cr3t-🔑", fileText.Split('\n').FirstOrDefault(l => l.Contains("SaslPassword"))?.Trim());
+    await kcStore.DeleteAsync(secretConn.Id);
+    Check("keychain: deleting the connection removes the secret", !Gregor.Core.Storage.SecretToolProbe.Has($"{secretConn.Id}/sasl"));
+}
+
 try { await clusters.GetTopicsAsync(Guid.NewGuid()); Check("unknown cluster throws", false); } catch (KeyNotFoundException) { Check("unknown cluster → KeyNotFound", true); }
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");
