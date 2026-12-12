@@ -6,6 +6,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Gregor.Core.Tests/Gregor.Core.Tests.csproj" />
+    <Project Path="tests/Gregor.Desktop.Tests/Gregor.Desktop.Tests.csproj" />
     <Project Path="tests/Gregor.E2E/Gregor.E2E.csproj" />
     <Project Path="tests/Gregor.Screenshots/Gregor.Screenshots.csproj" />
   </Folder>

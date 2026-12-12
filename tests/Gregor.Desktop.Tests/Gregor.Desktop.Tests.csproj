@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Property tests for the desktop ViewModels: random sequences of user actions, server answers and time. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Gregor.Desktop\Gregor.Desktop.csproj" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="CsCheck" Version="5.0.2" />
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="CsCheck" />
+  </ItemGroup>
+</Project>

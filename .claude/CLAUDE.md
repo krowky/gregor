@@ -10,6 +10,8 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 - `src/Gregor.Desktop`: Avalonia MVVM app (CommunityToolkit.Mvvm). Assembly name `Gregor`, so resources are `avares://Gregor/...`.
 - `src/Gregor.Api`: ASP.NET Core REST + SignalR over the same Core, for a future web UI. No auth yet.
 - `tests/Gregor.Core.Tests`: fast unit and property (fuzz-style) tests for Core, no broker needed (xUnit v3, CsCheck).
+- `tests/Gregor.Desktop.Tests`: stateful property tests for ViewModels (random actions, reordered server answers,
+  fake clock), no broker, no window.
 - `tests/Gregor.E2E`: end-to-end checks against the docker-compose cluster. Reseeds its own data.
 - `tests/Gregor.Screenshots`: renders every screen headlessly into `./screenshots`, and drives some flows and keys.
 
@@ -22,6 +24,8 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
   raw bytes are kept only for non-text payloads; the grid's collection is replaced in one step, never row by row.
 - Kafka offsets can have gaps: never rely on seeing offset `end-1` (see `MessageBrowser.ScanWindow`).
 - Reset offsets keeps all its safeguards (preview, active-group block, type-to-confirm, stale-preview refusal, audit log, undo).
+- Testability comes from the architecture, not from test hooks: time is `TimeProvider` from DI (never `DateTime.Now`
+  or a bare `Task.Delay`), dependencies are required constructor parameters, no optional or test-only members.
 - The README is user-facing only: no build, test or release instructions there. Those go in `docs/`.
 - License is GPL-3.0-or-later. New or upgraded packages must be GPL-3.0-compatible, and `THIRD-PARTY-NOTICES.txt`
   must be regenerated with `python3 scripts/third-party-notices.py` (see `docs/DEVELOPMENT.md`).
@@ -32,6 +36,7 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 docker compose up -d            # Kafka :9092 + Schema Registry :8081 (in a cloud sandbox, start dockerd first)
 dotnet build
 dotnet test --project tests/Gregor.Core.Tests  # unit + property tests, no broker (about 10 s)
+dotnet test --project tests/Gregor.Desktop.Tests  # ViewModel property tests, no broker (a few seconds)
 dotnet run --project tests/Gregor.E2E          # expect "N passed, 0 failed" (about 50)
 dotnet run --project tests/Gregor.Screenshots  # then look at the PNGs for UI changes
 ```

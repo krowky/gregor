@@ -1,4 +1,4 @@
-# Builds everything and runs the Core unit + property tests on every pull request and every push to main.
+# Builds everything and runs the Core and Desktop unit + property tests on every pull request and every push to main.
 # The result shows on the pull request as a check (green tick or red cross) before you merge.
 # E2E tests need the docker-compose Kafka cluster, so they still run locally (see docs/DEVELOPMENT.md).
 name: CI
@@ -35,3 +35,5 @@ jobs:
         run: dotnet build
       - name: Core tests
         run: dotnet test --project tests/Gregor.Core.Tests --no-build
+      - name: Desktop tests
+        run: dotnet test --project tests/Gregor.Desktop.Tests --no-build
