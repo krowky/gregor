@@ -5,21 +5,37 @@
 A cross-platform desktop app (Avalonia, .NET 10) for looking inside Kafka: browse and filter messages,
 see consumer-group lag, and re-send messages. Read-only by default: browsing never commits offsets or joins groups.
 
-## v1 features
+## Features
 
-- **Clusters**: add/edit connections (bootstrap servers, SSL/SASL PLAIN/SCRAM, optional Schema Registry with basic auth), test connection.
+- **Clusters**: add/edit connections (bootstrap servers, SSL/SASL PLAIN/SCRAM, optional Schema Registry with basic auth),
+  test connection. Passwords in the OS keychain: DPAPI (Windows), Keychain (macOS), Secret Service (Linux).
 - **Messages**: start from Newest / Oldest / Offset / Time, one partition or all, limit; JavaScript filter
-  (`value.status === 'FAILED' && headers.source === 'shop'`) with inline syntax errors; **Load older** paging;
-  inspector with syntax-coloured JSON, key and headers; Copy JSON.
-- **Schema Registry**: Avro and JSON Schema values decode to JSON (filters work on decoded fields).
-  Protobuf shows its schema id (decoding needs the .proto descriptors — v2).
-- **Consumer groups**: state, members, total lag, lag per partition with progress; **Browse unconsumed**
-  opens the topic at each partition's committed offset.
-- **Produce / Re-send**: prefilled from the selected message, JSON validation, review step that names the cluster
-  and topic before sending. Schema-encoded and binary values are re-sent byte-for-byte (editing them is v2).
-- **Themes**: dark and light, following the OS.
+  (`value.status === 'FAILED' && headers.source === 'shop'`) with inline syntax errors. Newest + filter scans backwards
+  until it has enough matches; **Load older** pages back without gaps or duplicates; live "N scanned" progress.
+  Inspector with syntax-coloured JSON, key and headers; Copy JSON.
+- **Schema Registry**: Avro, Protobuf (from the registry's .proto, no generated classes) and JSON Schema decode to
+  JSON; filters work on decoded fields.
+- **Consumer groups**: state, members, total lag, lag per partition; **Browse unconsumed**.
+- **Reset offsets**: Earliest / Latest / Offset / Time / Shift by, all or one partition. Live preview (re-processed vs
+  skipped), blocked while the group has active members, type the group name to confirm, refused if someone committed
+  since the preview, **Undo**, and an audit log (`reset-audit.log`) with the previous offsets.
+- **Produce / Re-send**: prefilled from the selected message, review step naming cluster and topic. Avro and JSON
+  Schema values can be edited (re-encoded with the same schema, with readable errors like
+  `value.currency must be one of: CZK, EUR`); unchanged or Protobuf/binary values are sent byte-for-byte.
+- **Keyboard**: Ctrl/⌘ K topics · Ctrl/⌘ F filter · Ctrl/⌘ Enter browse · Esc stop · Ctrl/⌘ L load older ·
+  Ctrl/⌘ R re-send · F5 refresh · F1 all shortcuts.
+- **Themes**: dark and light, following the OS. Built on Avalonia 12.
 
-Not in v1: resetting offsets, creating/deleting topics, ACLs, Kafka Connect, the web UI.
+Tested with 1,000,000 messages: newest 500 in 0.25 s; 100k rows load in ~2 s (≈140 MB); a filter scans ~120k msg/s;
+Stop is immediate.
+
+Not yet: creating/deleting topics, ACLs, Kafka Connect, the web UI, editing Protobuf values.
+
+## Download & run
+
+`./scripts/package.sh` builds self-contained packages (no .NET needed) into `dist/`:
+Windows (`Gregor.exe`), macOS Apple Silicon and Intel (`Gregor.app`), Linux x64 (`gregor`). Each has a
+"Read me first.txt" with the one-time OS security steps for unsigned apps.
 
 ## Run
 
@@ -34,13 +50,14 @@ Add a connection: `localhost:9092`, Schema Registry `http://localhost:8081`.
 
 ```bash
 docker compose up -d
-dotnet run --project tests/Gregor.E2E            # reseeds test data, then 31 end-to-end checks
+dotnet run --project tests/Gregor.E2E            # reseeds test data, then ~50 end-to-end checks
 dotnet run --project tests/Gregor.Screenshots    # renders every screen headlessly → ./screenshots
 ```
 
-E2E covers: browsing modes, limits, filters (incl. on Avro fields), cancellation, Load older, Browse unconsumed,
-produce and exact re-send, consumer-group lag/details, Schema Registry Avro + JSON Schema, graceful fallback without
-a registry. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
+E2E covers: browsing modes, limits, filters (incl. on Avro/Protobuf fields), cancellation, Newest+filter and Load older
+paging, Browse unconsumed, produce, exact and edited re-send, consumer-group lag, reset offsets (preview, stale preview,
+active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallback without a registry. Set
+`GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
 
 ## Layout
 
@@ -61,8 +78,8 @@ scripts/seed-test-data.sh
 - **Streaming = `IAsyncEnumerable<KafkaMessage>`.** Avalonia uses `await foreach`; SignalR streams it natively.
 - **Browsing never commits offsets:** manual `Assign()`, auto-commit off, throwaway group id.
 - **Every call takes a `CancellationToken`** (Stop button / websocket disconnect → consume loop stops).
-- **Secrets behind `ISecretProtector`.** Windows: DPAPI (current user). macOS/Linux v1: connections file is `chmod 600`;
-  Keychain/libsecret is v2. `GREGOR_CONFIG_DIR` overrides the config folder.
+- **Secrets behind `ISecretProtector`.** Windows: DPAPI. macOS: Keychain (`security`). Linux: Secret Service
+  (`secret-tool`), falling back to the `chmod 600` connections file. `GREGOR_CONFIG_DIR` overrides the config folder.
 
 ## Web API
 

@@ -285,7 +285,10 @@ public partial class MessagesViewModel(
         var scanned = !string.IsNullOrWhiteSpace(Filter) && stats is not null ? $" · {stats.Scanned:N0} scanned" : "";
         var older = olderPage && added == 0 ? " · no older messages" : "";
         var capped = stats is not null && stats.Scanned >= MaxScanned ? $" · stopped at the {MaxScanned:N0}-message scan limit" : "";
-        return $"{Messages.Count:N0} {(string.IsNullOrWhiteSpace(Filter) ? "messages" : "matches")}{scanned} · {order}{older}{capped}";
+        var noun = string.IsNullOrWhiteSpace(Filter)
+            ? (Messages.Count == 1 ? "message" : "messages")
+            : (Messages.Count == 1 ? "match" : "matches");
+        return $"{Messages.Count:N0} {noun}{scanned} · {order}{older}{capped}";
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]
