@@ -91,7 +91,7 @@
               </Button>
               <TextBlock Classes="eyebrow" Text="TOPICS" VerticalAlignment="Center" />
             </DockPanel>
-            <TextBox x:Name="TopicSearchBox" Watermark="Search topics" Text="{Binding TopicSearch}" AutomationProperties.Name="Search topics"
+            <TextBox x:Name="TopicSearchBox" PlaceholderText="Search topics" Text="{Binding TopicSearch}" AutomationProperties.Name="Search topics"
                      ToolTip.Tip="{Binding ModifierLabel, StringFormat='{}{0} K'}" />
           </StackPanel>
         </StackPanel>

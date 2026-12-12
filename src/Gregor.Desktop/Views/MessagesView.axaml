@@ -42,8 +42,8 @@
                 <ToggleButton Content="Time" IsChecked="{Binding StartFrom, Converter={StaticResource EnumEquals}, ConverterParameter=Timestamp}" />
               </StackPanel>
             </Border>
-            <TextBox Classes="mono" Width="110" Watermark="Offset" Text="{Binding OffsetText}" IsVisible="{Binding IsOffsetMode}" AutomationProperties.Name="Start offset" />
-            <TextBox Classes="mono" Width="170" Watermark="yyyy-MM-dd HH:mm" Text="{Binding TimeText}" IsVisible="{Binding IsTimeMode}" AutomationProperties.Name="Start time (UTC)"
+            <TextBox Classes="mono" Width="110" PlaceholderText="Offset" Text="{Binding OffsetText}" IsVisible="{Binding IsOffsetMode}" AutomationProperties.Name="Start offset" />
+            <TextBox Classes="mono" Width="170" PlaceholderText="yyyy-MM-dd HH:mm" Text="{Binding TimeText}" IsVisible="{Binding IsTimeMode}" AutomationProperties.Name="Start time (UTC)"
                      ToolTip.Tip="UTC" />
             <ComboBox ItemsSource="{Binding PartitionOptions}" SelectedIndex="{Binding SelectedPartitionIndex}" MinWidth="150" AutomationProperties.Name="Partition" />
             <StackPanel Orientation="Horizontal" Spacing="6">
@@ -62,7 +62,7 @@
                 <TextBlock Classes="mono" Text="JS" FontSize="10" FontWeight="SemiBold" Foreground="{DynamicResource G.Accent}" />
               </Border>
               <TextBox x:Name="FilterBox" Grid.Column="0" Grid.ColumnSpan="2" Classes="mono" Classes.invalid="{Binding HasFilterError}" Padding="42,0,10,0"
-                       Watermark="Filter, e.g. value.status === 'FAILED' &amp;&amp; headers.source === 'shop'"
+                       PlaceholderText="Filter, e.g. value.status === 'FAILED' &amp;&amp; headers.source === 'shop'"
                        Text="{Binding Filter}" AutomationProperties.Name="JavaScript filter" />
             </Grid>
           </DockPanel>
@@ -140,7 +140,7 @@
           <DataGrid.Columns>
             <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Part" Binding="{Binding Partition}" Width="84" />
             <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Offset" Binding="{Binding Offset}" Width="92" />
-            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Time (UTC)" Binding="{Binding Timestamp, StringFormat='{}{0:MM-dd HH:mm:ss.fff}'}" Width="170" />
+            <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Time (UTC)" Binding="{Binding Timestamp, StringFormat='{}{0:MM-dd HH:mm:ss.fff}'}" Width="186" />
             <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Key" Binding="{Binding Key.Preview}" Width="140" />
             <DataGridTextColumn x:DataType="core:KafkaMessage" Header="Value" Binding="{Binding Value.Preview}" Width="*" />
           </DataGrid.Columns>

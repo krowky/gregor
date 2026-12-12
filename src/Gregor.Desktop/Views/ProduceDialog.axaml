@@ -41,11 +41,11 @@
           <TextBlock Grid.Column="0" Classes="eyebrow" Text="TOPIC" Margin="0,0,0,6" />
           <TextBox Grid.Row="1" Grid.Column="0" Classes="mono" Text="{Binding Topic}" AutomationProperties.Name="Topic" />
           <TextBlock Grid.Column="2" Classes="eyebrow" Text="PARTITION" Margin="0,0,0,6" />
-          <TextBox Grid.Row="1" Grid.Column="2" Classes="mono" Text="{Binding PartitionText}" Watermark="auto" AutomationProperties.Name="Partition" />
+          <TextBox Grid.Row="1" Grid.Column="2" Classes="mono" Text="{Binding PartitionText}" PlaceholderText="auto" AutomationProperties.Name="Partition" />
         </Grid>
         <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,14">
           <TextBlock Classes="eyebrow" Text="KEY" />
-          <TextBox Classes="mono" Text="{Binding Key}" Watermark="(none)" AutomationProperties.Name="Key" />
+          <TextBox Classes="mono" Text="{Binding Key}" PlaceholderText="(none)" AutomationProperties.Name="Key" />
         </StackPanel>
         <StackPanel DockPanel.Dock="Bottom" Spacing="6" Margin="0,14,0,0">
           <TextBlock Classes="eyebrow" Text="HEADERS · ONE PER LINE, name: value" />

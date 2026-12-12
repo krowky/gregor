@@ -18,7 +18,7 @@ public partial class MainWindow : Window
     private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
 
     /// <summary>Cmd on macOS, Ctrl elsewhere.</summary>
-    private KeyModifiers Mod => PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
+    private KeyModifiers Mod => Application.Current?.PlatformSettings?.HotkeyConfiguration.CommandModifiers ?? KeyModifiers.Control;
 
     private void SetupShortcuts()
     {

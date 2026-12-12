@@ -21,7 +21,7 @@
     <!-- Group list -->
     <Border DockPanel.Dock="Left" Width="320" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,0,1,0" Padding="12,16">
       <DockPanel>
-        <TextBox DockPanel.Dock="Top" Margin="2,0,2,10" Watermark="Search groups" Text="{Binding Search}" AutomationProperties.Name="Search groups" />
+        <TextBox DockPanel.Dock="Top" Margin="2,0,2,10" PlaceholderText="Search groups" Text="{Binding Search}" AutomationProperties.Name="Search groups" />
         <ListBox Classes="plain" ItemsSource="{Binding Groups}" SelectedItem="{Binding SelectedGroup}" AutomationProperties.Name="Consumer groups">
           <ListBox.ItemTemplate>
             <DataTemplate x:DataType="vm:GroupListItem">

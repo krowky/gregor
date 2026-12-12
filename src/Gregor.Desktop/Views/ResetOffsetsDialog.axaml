@@ -14,7 +14,7 @@
         <DockPanel IsVisible="{Binding IsEditing}">
           <Button DockPanel.Dock="Left" Content="Cancel" Command="{Binding CloseCommand}" IsCancel="True" />
           <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right">
-            <TextBox Width="260" Classes="mono" Text="{Binding ConfirmText}" Watermark="{Binding GroupId, StringFormat='Type {0} to confirm'}"
+            <TextBox Width="260" Classes="mono" Text="{Binding ConfirmText}" PlaceholderText="{Binding GroupId, StringFormat='Type {0} to confirm'}"
                      AutomationProperties.Name="Type the group name to confirm" />
             <Button Classes="danger" Content="Reset offsets" Command="{Binding ApplyCommand}" />
           </StackPanel>
@@ -46,9 +46,9 @@
             <ToggleButton Content="Shift by" IsChecked="{Binding Strategy, Converter={StaticResource EnumEquals}, ConverterParameter=ShiftBy}" />
           </StackPanel>
         </Border>
-        <TextBox Classes="mono" Width="110" Text="{Binding OffsetText}" IsVisible="{Binding IsOffset}" Watermark="Offset" AutomationProperties.Name="Offset" />
-        <TextBox Classes="mono" Width="170" Text="{Binding TimeText}" IsVisible="{Binding IsTime}" Watermark="yyyy-MM-dd HH:mm" ToolTip.Tip="UTC" AutomationProperties.Name="Time (UTC)" />
-        <TextBox Classes="mono" Width="110" Text="{Binding ShiftText}" IsVisible="{Binding IsShift}" Watermark="-100" ToolTip.Tip="Negative re-processes, positive skips" AutomationProperties.Name="Shift by" />
+        <TextBox Classes="mono" Width="110" Text="{Binding OffsetText}" IsVisible="{Binding IsOffset}" PlaceholderText="Offset" AutomationProperties.Name="Offset" />
+        <TextBox Classes="mono" Width="170" Text="{Binding TimeText}" IsVisible="{Binding IsTime}" PlaceholderText="yyyy-MM-dd HH:mm" ToolTip.Tip="UTC" AutomationProperties.Name="Time (UTC)" />
+        <TextBox Classes="mono" Width="110" Text="{Binding ShiftText}" IsVisible="{Binding IsShift}" PlaceholderText="-100" ToolTip.Tip="Negative re-processes, positive skips" AutomationProperties.Name="Shift by" />
         <ComboBox ItemsSource="{Binding PartitionOptions}" SelectedIndex="{Binding SelectedPartitionIndex}" MinWidth="150" AutomationProperties.Name="Partitions" />
         <ProgressBar IsIndeterminate="True" Width="60" IsVisible="{Binding IsLoading}" VerticalAlignment="Center" />
       </WrapPanel>

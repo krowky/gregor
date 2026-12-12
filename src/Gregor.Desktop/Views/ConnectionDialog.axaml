@@ -22,14 +22,14 @@
 
       <Grid ColumnDefinitions="*,16,*" RowDefinitions="Auto,Auto">
         <TextBlock Grid.Row="0" Grid.Column="0" Classes="eyebrow" Text="NAME" Margin="0,0,0,6" />
-        <TextBox Grid.Row="1" Grid.Column="0" Text="{Binding Name}" Watermark="local-dev" AutomationProperties.Name="Name" />
+        <TextBox Grid.Row="1" Grid.Column="0" Text="{Binding Name}" PlaceholderText="local-dev" AutomationProperties.Name="Name" />
         <TextBlock Grid.Row="0" Grid.Column="2" Classes="eyebrow" Text="SECURITY" Margin="0,0,0,6" />
         <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding SecurityProtocols}" SelectedItem="{Binding SecurityProtocol}" HorizontalAlignment="Stretch" AutomationProperties.Name="Security protocol" />
       </Grid>
 
       <StackPanel Spacing="6">
         <TextBlock Classes="eyebrow" Text="BOOTSTRAP SERVERS" />
-        <TextBox Classes="mono" Text="{Binding BootstrapServers}" Watermark="host1:9092,host2:9092" AutomationProperties.Name="Bootstrap servers" />
+        <TextBox Classes="mono" Text="{Binding BootstrapServers}" PlaceholderText="host1:9092,host2:9092" AutomationProperties.Name="Bootstrap servers" />
       </StackPanel>
 
       <Border Classes="card" Padding="16" IsVisible="{Binding UsesSasl}">
@@ -37,8 +37,8 @@
           <TextBlock Classes="eyebrow" Text="SASL" />
           <ComboBox ItemsSource="{Binding SaslMechanisms}" SelectedItem="{Binding SaslMechanism}" HorizontalAlignment="Stretch" AutomationProperties.Name="SASL mechanism" />
           <Grid ColumnDefinitions="*,12,*">
-            <TextBox Grid.Column="0" Text="{Binding SaslUsername}" Watermark="Username" AutomationProperties.Name="SASL username" />
-            <TextBox Grid.Column="2" Text="{Binding SaslPassword}" Watermark="Password" PasswordChar="•" AutomationProperties.Name="SASL password" />
+            <TextBox Grid.Column="0" Text="{Binding SaslUsername}" PlaceholderText="Username" AutomationProperties.Name="SASL username" />
+            <TextBox Grid.Column="2" Text="{Binding SaslPassword}" PlaceholderText="Password" PasswordChar="•" AutomationProperties.Name="SASL password" />
           </Grid>
         </StackPanel>
       </Border>
@@ -49,12 +49,12 @@
             <TextBlock DockPanel.Dock="Right" Classes="muted" FontSize="12" Text="optional" />
             <TextBlock Classes="eyebrow" Text="SCHEMA REGISTRY" />
           </DockPanel>
-          <TextBox Classes="mono" Text="{Binding SchemaRegistryUrl}" Watermark="http://localhost:8081" AutomationProperties.Name="Schema Registry URL" />
+          <TextBox Classes="mono" Text="{Binding SchemaRegistryUrl}" PlaceholderText="http://localhost:8081" AutomationProperties.Name="Schema Registry URL" />
           <Grid ColumnDefinitions="*,12,*">
-            <TextBox Grid.Column="0" Text="{Binding SchemaRegistryUsername}" Watermark="Username (if any)" AutomationProperties.Name="Schema Registry username" />
-            <TextBox Grid.Column="2" Text="{Binding SchemaRegistryPassword}" Watermark="Password" PasswordChar="•" AutomationProperties.Name="Schema Registry password" />
+            <TextBox Grid.Column="0" Text="{Binding SchemaRegistryUsername}" PlaceholderText="Username (if any)" AutomationProperties.Name="Schema Registry username" />
+            <TextBox Grid.Column="2" Text="{Binding SchemaRegistryPassword}" PlaceholderText="Password" PasswordChar="•" AutomationProperties.Name="Schema Registry password" />
           </Grid>
-          <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="Decodes Avro and JSON Schema messages. Protobuf shows its schema id." />
+          <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="Decodes Avro, Protobuf and JSON Schema messages, and lets you edit Avro and JSON Schema values when re-sending." />
         </StackPanel>
       </Border>
 
@@ -64,7 +64,7 @@
                    Foreground="{DynamicResource G.TextSecondary}" />
       </StackPanel>
       <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
-                 Text="Passwords are encrypted for your user account on Windows. On macOS and Linux the connections file is readable only by you." />
+                 Text="Passwords go to your OS keychain: encrypted for your account on Windows, macOS Keychain, or the Secret Service (GNOME Keyring, KWallet) on Linux. Without a keyring they stay in a file only you can read." />
     </StackPanel>
   </DockPanel>
 </Window>
