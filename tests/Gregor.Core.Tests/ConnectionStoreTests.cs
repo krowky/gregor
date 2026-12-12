@@ -82,6 +82,30 @@ public class ConnectionStoreTests
         public override string ToString() => $"Save {Array.IndexOf(Ids, Connection.Id)}: sasl '{Connection.SaslPassword}', registry '{Connection.SchemaRegistryPassword}'";
     }
 
+    /// <summary>
+    /// Renames a connection as the editor does: loads it, then saves what was loaded. A password the locked keychain
+    /// couldn't give back must survive that.
+    /// </summary>
+    internal sealed record Rename(int Index, string Name) : Step
+    {
+        internal override void Run(Scenario s)
+        {
+            var read = s.Store.GetAllAsync().GetAwaiter().GetResult().FirstOrDefault(c => c.Id == Ids[Index]);
+            if (read is null) return;
+            s.Store.SaveAsync(read with { Name = Name }).GetAwaiter().GetResult();
+
+            var index = s.Model.FindIndex(m => m.Connection.Id == Ids[Index]);
+            var before = s.Model[index];
+            var toKeychain = s.HasKeychain && !s.Keychain.Locked;
+            var (sasl, saslInKeychain) = read.SaslPassword is not null ? (read.SaslPassword, toKeychain)
+                : read.SaslPasswordUnreadable ? (before.Connection.SaslPassword, before.SaslInKeychain) : (null, false);
+            var (registry, registryInKeychain) = read.SchemaRegistryPassword is not null ? (read.SchemaRegistryPassword, toKeychain)
+                : read.SchemaRegistryPasswordUnreadable ? (before.Connection.SchemaRegistryPassword, before.RegistryInKeychain) : (null, false);
+            s.Model[index] = new Saved(before.Connection with { Name = Name, SaslPassword = sasl, SchemaRegistryPassword = registry },
+                saslInKeychain && sasl is not null, registryInKeychain && registry is not null);
+        }
+    }
+
     internal sealed record Delete(int Index) : Step
     {
         internal override void Run(Scenario s)
@@ -98,6 +122,7 @@ public class ConnectionStoreTests
     private static readonly Gen<Step> AnyStep = Gen.Frequency(
         (6, Connection.Select(c => (Step)new Save(c))),
         (2, Gen.Int[0, Ids.Length - 1].Select(i => (Step)new Delete(i))),
+        (2, Gen.Select(Gen.Int[0, Ids.Length - 1], Gen.OneOf(Gen.Const("renamed"), Gen.Const("prod")), (i, n) => (Step)new Rename(i, n))),
         (1, Gen.Const((Step)new Lock())),
         (2, Gen.Const((Step)new Unlock())),
         (1, Gen.Const((Step)new Reopen())));
@@ -132,9 +157,11 @@ public class ConnectionStoreTests
             var read = NewStore().GetAllAsync().GetAwaiter().GetResult();
             var expected = Model.Select(m => m.Connection with
             {
-                // While the keychain is locked, its passwords can't be read: they come back empty, not wrong.
+                // While the keychain is locked, its passwords can't be read: they come back empty and marked, not wrong.
                 SaslPassword = Keychain.Locked && m.SaslInKeychain ? null : m.Connection.SaslPassword,
                 SchemaRegistryPassword = Keychain.Locked && m.RegistryInKeychain ? null : m.Connection.SchemaRegistryPassword,
+                SaslPasswordUnreadable = Keychain.Locked && m.SaslInKeychain,
+                SchemaRegistryPasswordUnreadable = Keychain.Locked && m.RegistryInKeychain,
             }).ToList();
             if (!read.SequenceEqual(expected))
                 problems.Add($"Read back\n    {string.Join("\n    ", read.Select(Show))}\n  expected\n    {string.Join("\n    ", expected.Select(Show))}");
@@ -168,7 +195,8 @@ public class ConnectionStoreTests
 
         private static string Escaped(string s) => System.Text.Json.JsonSerializer.Serialize(s)[1..^1];
         private static string Show(ClusterConnection c)
-            => $"{Array.IndexOf(Ids, c.Id)} '{c.Name}' {c.SecurityProtocol} sasl '{c.SaslPassword}' registry '{c.SchemaRegistryPassword}'";
+            => $"{Array.IndexOf(Ids, c.Id)} '{c.Name}' {c.SecurityProtocol} sasl '{c.SaslPassword}'{(c.SaslPasswordUnreadable ? " (unreadable)" : "")} "
+               + $"registry '{c.SchemaRegistryPassword}'{(c.SchemaRegistryPasswordUnreadable ? " (unreadable)" : "")}";
 
         public void Dispose() => Directory.Delete(_dir, recursive: true);
     }
@@ -205,6 +233,10 @@ public class ConnectionStoreTests
     [Fact]
     public void Saving_while_the_keychain_is_locked_does_not_erase_other_passwords()
         => Run(true, [new Save(Conn(0, "pw-first")), new Lock(), new Save(Conn(1, "pw-second")), new Unlock()]);
+
+    [Fact]
+    public void Renaming_a_connection_while_the_keychain_is_locked_keeps_its_password()
+        => Run(true, [new Save(Conn(0, "pw-sasl", "pw-registry")), new Lock(), new Rename(0, "renamed"), new Unlock()]);
 
     [Fact]
     public void A_cleared_password_is_removed_from_the_keychain()

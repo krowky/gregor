@@ -92,12 +92,13 @@ public sealed class ClusterService(IKafkaClientFactory factory, TimeProvider tim
         return new ConsumerGroupDetails(groupId, group.State.ToString(), group.Members.Count, lag);
     }
 
+    // GetMetadata blocks and can't be interrupted: a cancelled test stops waiting for it and lets it time out on its own.
     public Task<int> TestConnectionAsync(ClusterConnection connection, CancellationToken ct = default)
         => Task.Run(() =>
         {
             using var admin = factory.CreateAdmin(connection);
             return admin.GetMetadata(TimeSpan.FromSeconds(8)).Brokers.Count;
-        }, ct);
+        }, ct).WaitAsync(ct);
 
     private async Task<IReadOnlyList<ConsumerGroupLag>> GetLagAsync(ClusterConnection conn, string groupId, CancellationToken ct)
     {

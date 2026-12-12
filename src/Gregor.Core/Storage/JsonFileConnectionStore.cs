@@ -40,23 +40,29 @@ public sealed class JsonFileConnectionStore(ISecretProtector secrets, TimeProvid
         try
         {
             var all = await ReadStoredAsync(ct);
-            var stored = connection with
-            {
-                SaslPassword = connection.SaslPassword is null ? null : secrets.Protect(SaslKey(connection), connection.SaslPassword),
-                SchemaRegistryPassword = connection.SchemaRegistryPassword is null ? null
-                    : secrets.Protect(RegistryKey(connection), connection.SchemaRegistryPassword),
-            };
-            // An edited connection keeps its place in the list.
             var index = all.FindIndex(c => c.Id == connection.Id);
             var previous = index >= 0 ? all[index] : null;
+            // A password that couldn't be read when the connection was loaded, and wasn't typed again, stays as saved.
+            var keepSasl = connection is { SaslPassword: null, SaslPasswordUnreadable: true };
+            var keepRegistry = connection is { SchemaRegistryPassword: null, SchemaRegistryPasswordUnreadable: true };
+            var stored = connection with
+            {
+                SaslPassword = keepSasl ? previous?.SaslPassword
+                    : connection.SaslPassword is null ? null : secrets.Protect(SaslKey(connection), connection.SaslPassword),
+                SchemaRegistryPassword = keepRegistry ? previous?.SchemaRegistryPassword
+                    : connection.SchemaRegistryPassword is null ? null : secrets.Protect(RegistryKey(connection), connection.SchemaRegistryPassword),
+                SaslPasswordUnreadable = false,
+                SchemaRegistryPasswordUnreadable = false,
+            };
+            // An edited connection keeps its place in the list.
             var updated = index >= 0
                 ? all.Select((c, i) => i == index ? stored : c).Where((c, i) => c.Id != connection.Id || i == index).ToList()
                 : [.. all, stored];
             await WriteAsync(updated, ct);
 
             // A password that was cleared shouldn't linger in the keychain.
-            if (previous?.SaslPassword is not null && connection.SaslPassword is null) secrets.Remove(SaslKey(connection));
-            if (previous?.SchemaRegistryPassword is not null && connection.SchemaRegistryPassword is null) secrets.Remove(RegistryKey(connection));
+            if (previous?.SaslPassword is not null && stored.SaslPassword is null) secrets.Remove(SaslKey(connection));
+            if (previous?.SchemaRegistryPassword is not null && stored.SchemaRegistryPassword is null) secrets.Remove(RegistryKey(connection));
         }
         finally { _lock.Release(); }
     }
@@ -81,11 +87,18 @@ public sealed class JsonFileConnectionStore(ISecretProtector secrets, TimeProvid
     private static string SaslKey(ClusterConnection c) => $"{c.Id}/sasl";
     private static string RegistryKey(ClusterConnection c) => $"{c.Id}/schema-registry";
 
-    private ClusterConnection Reveal(ClusterConnection c) => c with
+    private ClusterConnection Reveal(ClusterConnection c)
     {
-        SaslPassword = c.SaslPassword is null ? null : TryUnprotect(SaslKey(c), c.SaslPassword),
-        SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : TryUnprotect(RegistryKey(c), c.SchemaRegistryPassword),
-    };
+        var sasl = c.SaslPassword is null ? null : TryUnprotect(SaslKey(c), c.SaslPassword);
+        var registry = c.SchemaRegistryPassword is null ? null : TryUnprotect(RegistryKey(c), c.SchemaRegistryPassword);
+        return c with
+        {
+            SaslPassword = sasl,
+            SchemaRegistryPassword = registry,
+            SaslPasswordUnreadable = c.SaslPassword is not null && sasl is null,
+            SchemaRegistryPasswordUnreadable = c.SchemaRegistryPassword is not null && registry is null,
+        };
+    }
 
     // A secret that can't be read back (keychain locked, file moved to another OS) shouldn't make the whole list unreadable.
     private string? TryUnprotect(string key, string stored)

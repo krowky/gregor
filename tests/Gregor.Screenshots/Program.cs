@@ -108,6 +108,14 @@ foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     Shot(cd, $"6-connection-{t}");
     cd.Close();
 
+    // A saved SASL password the keychain couldn't give back (locked): kept unless typed again.
+    var locked = App.Services.GetRequiredService<ConnectionEditorViewModel>();
+    locked.Load(conn with { SecurityProtocol = SecurityProtocolKind.SaslSsl, SaslMechanism = SaslMechanismKind.ScramSha512, SaslUsername = "app", SaslPasswordUnreadable = true });
+    var lockedDialog = new ConnectionDialog { DataContext = locked, Width = 560, Height = 760 };
+    lockedDialog.Show();
+    Shot(lockedDialog, $"6-connection-locked-{t}");
+    lockedDialog.Close();
+
     vm.SelectedTopic = avro;
     Pump(() => !m.IsBrowsing && m.Messages.Count > 0 && m.Messages.All(x => x.Topic == avro.Name));
     var jsonMsg = m.Messages.First(x => x.Value.Format == PayloadFormat.Avro);

@@ -80,6 +80,15 @@ sequence of steps it found and a seed.
   shape (JSON compact or indented, text, binary, Avro, JSON Schema, unknown schema, longer than shown; headers repeated,
   missing or binary) is read back, opened, reviewed and sent. Unchanged, it is produced byte for byte as it was; an
   edited key, value or header is exactly what was typed.
+- Consumer groups screen: switching clusters, refresh, search, selection, Browse unconsumed and Reset offsets, while
+  groups commit (also before the log start or past its end), gain or lose members, appear or disappear, and every
+  call answers late or fails. Only the open cluster's groups that match the search are listed, in lag order; the
+  details show a group in the list; the numbers agree (100% consumed exactly when nothing is left); a reset dialog
+  opens for the group, topic and cluster that were clicked; and once all answers are in, a refresh shows the cluster as
+  it is (`FakeGroups` answers with the state at the time of the call, so a slow answer is out of date).
+- Connection dialog: edits, Test connection answered or failed in any order, Save and Cancel. Saving an unchanged
+  connection gives it back exactly; a password the keychain couldn't give back is kept unless a new one is typed; a
+  test result always describes the settings on screen; closing the dialog stops a test still running.
 
 - `FakeCluster` is a scriptable `IClusterService`: each call waits until the test answers or fails it, so replies can
   be reordered. It applies resets with the same rules as `ClusterService` (blocker, stale-preview refusal).
