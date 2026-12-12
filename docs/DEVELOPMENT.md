@@ -23,6 +23,9 @@ paging, Browse unconsumed, produce, exact and edited re-send, consumer-group lag
 active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallback without a registry. Set
 `GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
 
+CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` on every pull request and push to
+`main`. E2E and screenshots need the local cluster and a look at the output, so they stay manual.
+
 ### Core property tests
 
 `tests/Gregor.Core.Tests` (xUnit v3 + [CsCheck](https://github.com/AnthonyLloyd/CsCheck)) feeds the payload decoders
