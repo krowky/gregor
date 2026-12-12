@@ -31,69 +31,25 @@ Stop is immediate.
 
 Not yet: creating/deleting topics, ACLs, Kafka Connect, the web UI, editing Protobuf values.
 
-## Download & run
+## Download
 
-Download builds from the repo's **Releases** page. To publish a version: bump `<Version>` in
-`src/Gregor.Desktop/Gregor.Desktop.csproj`, optionally add `docs/release-notes/vX.Y.Z.md`, then run the **Release**
-workflow from the Actions tab (or push a `vX.Y.Z` tag). It builds every platform and creates the release.
+Get the latest version from the **Releases** page. No .NET installation is needed.
 
-Locally, `./scripts/package.sh` builds the same self-contained packages (no .NET needed) into `dist/`
-(`PLATFORMS="windows linux macos"` picks which):
-Windows (`Gregor.exe`), macOS Apple Silicon and Intel (`Gregor.app`), Linux x64 (`gregor`). Each has a
-"Read me first.txt" with the one-time OS security steps for unsigned apps.
+| Platform | File | Start |
+|---|---|---|
+| Windows (x64) | `Gregor-…-windows-x64.zip` | Extract, run `Gregor.exe`. If SmartScreen appears: **More info → Run anyway**. |
+| macOS (Apple Silicon) | `Gregor-…-macos-arm64.zip` | Move `Gregor.app` to Applications, then right-click → **Open** the first time. |
+| macOS (Intel) | `Gregor-…-macos-x64.zip` | Same as above. |
+| Linux (x64) | `Gregor-…-linux-x64.tar.gz` | Extract, run `./gregor`. |
 
-## Run
+Each download includes a short *Read me first.txt*.
 
-```bash
-docker compose up -d                        # Kafka on localhost:9092 + Schema Registry on :8081
-dotnet run --project src/Gregor.Desktop
-```
+## Getting started
 
-Add a connection: `localhost:9092`, Schema Registry `http://localhost:8081`.
+1. Click **+ Add connection**, enter your bootstrap servers (e.g. `localhost:9092`) and, optionally, a Schema Registry
+   URL. **Test connection**, then **Save**.
+2. Pick a topic on the left: the newest messages load right away.
+3. Press **F1** to see all keyboard shortcuts.
 
-## Tests
-
-```bash
-docker compose up -d
-dotnet run --project tests/Gregor.E2E            # reseeds test data, then ~50 end-to-end checks
-dotnet run --project tests/Gregor.Screenshots    # renders every screen headlessly → ./screenshots
-```
-
-E2E covers: browsing modes, limits, filters (incl. on Avro/Protobuf fields), cancellation, Newest+filter and Load older
-paging, Browse unconsumed, produce, exact and edited re-send, consumer-group lag, reset offsets (preview, stale preview,
-active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallback without a registry. Set
-`GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
-
-## Layout
-
-```
-src/
-  Gregor.Core      all Kafka logic — no UI, no HTTP
-  Gregor.Desktop   Avalonia app (MVVM, CommunityToolkit.Mvvm), calls Core in-process
-  Gregor.Api       ASP.NET Core (REST + SignalR) over the same Core, for a future web UI
-tests/
-  Gregor.E2E          end-to-end checks against the docker-compose cluster
-  Gregor.Screenshots  headless renders of every screen
-scripts/seed-test-data.sh
-```
-
-## Design rules
-
-- **ViewModels stay thin.** Anything a web client would also need goes in Core.
-- **Streaming = `IAsyncEnumerable<KafkaMessage>`.** Avalonia uses `await foreach`; SignalR streams it natively.
-- **Browsing never commits offsets:** manual `Assign()`, auto-commit off, throwaway group id.
-- **Every call takes a `CancellationToken`** (Stop button / websocket disconnect → consume loop stops).
-- **Secrets behind `ISecretProtector`.** Windows: DPAPI. macOS: Keychain (`security`). Linux: Secret Service
-  (`secret-tool`), falling back to the `chmod 600` connections file. `GREGOR_CONFIG_DIR` overrides the config folder.
-
-## Web API
-
-| Method | Route |
-|---|---|
-| GET  | `/api/clusters` |
-| GET  | `/api/clusters/{id}/topics` |
-| GET  | `/api/clusters/{id}/topics/{topic}/partitions` |
-| GET  | `/api/clusters/{id}/consumer-groups` |
-| GET  | `/api/clusters/{id}/consumer-groups/{groupId}/lag` |
-| POST | `/api/clusters/{id}/produce` |
-| Hub  | `/hubs/messages` → `stream("Browse", BrowseRequest)` |
+Connections are stored in your user settings folder; passwords go to your OS keychain where one is available. Every
+offset reset is recorded in `reset-audit.log` in the same folder.
