@@ -1,10 +1,13 @@
 # Local Kafka (KRaft, no ZooKeeper) + Confluent Schema Registry for development and E2E tests.
-#   docker compose up -d
+#   podman compose up -d
 #   Kafka:           localhost:9092
 #   Schema Registry: http://localhost:8081
+#   Images are named in full (docker.io/...): Podman asks or refuses rather than assume Docker Hub for short names.
+#   container_name is fixed so scripts/seed-test-data.sh can find the broker whatever the compose provider.
 services:
   kafka:
-    image: apache/kafka:latest
+    image: docker.io/apache/kafka:latest
+    container_name: gregor-kafka
     ports:
       - "9092:9092"
     environment:
@@ -23,7 +26,8 @@ services:
       KAFKA_NUM_PARTITIONS: 3
 
   schema-registry:
-    image: confluentinc/cp-schema-registry:latest
+    image: docker.io/confluentinc/cp-schema-registry:latest
+    container_name: gregor-schema-registry
     depends_on: [kafka]
     ports:
       - "8081:8081"

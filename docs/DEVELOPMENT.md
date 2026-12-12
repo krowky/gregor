@@ -3,18 +3,29 @@
 ## Run from source
 
 ```bash
-docker compose up -d                        # Kafka on localhost:9092 + Schema Registry on :8081
+podman compose up -d                        # Kafka on localhost:9092 + Schema Registry on :8081
 dotnet run --project src/Gregor.Desktop
 ```
 
 Add a connection: `localhost:9092`, Schema Registry `http://localhost:8081`.
+
+The local cluster (`compose.yaml`) runs on [Podman](https://podman.io) with
+[podman-compose](https://github.com/containers/podman-compose) as its compose provider:
+
+- Linux: install `podman` and `podman-compose` from your distribution (e.g. `dnf install podman podman-compose`,
+  `apt install podman podman-compose`).
+- Windows and macOS: install Podman, run `podman machine init` once and `podman machine start` after each reboot,
+  then `pip install podman-compose`.
+
+`podman compose down` stops it. `scripts/seed-test-data.sh` (run by the E2E tests) reaches the broker with
+`podman exec gregor-kafka`, and needs bash (Git Bash on Windows).
 
 ## Tests
 
 ```bash
 dotnet test --project tests/Gregor.Core.Tests    # unit + property tests for Core, no broker needed (~10 s)
 dotnet test --project tests/Gregor.Desktop.Tests # property tests for ViewModels, no broker, no window (~2 s)
-docker compose up -d
+podman compose up -d
 dotnet run --project tests/Gregor.E2E            # reseeds test data, then ~50 end-to-end checks
 dotnet run --project tests/Gregor.Screenshots    # renders every screen headlessly → ./screenshots
 ```
@@ -150,7 +161,7 @@ src/
 tests/
   Gregor.Core.Tests   unit + property tests for Core (no broker)
   Gregor.Desktop.Tests  property tests for ViewModels (no broker, no window)
-  Gregor.E2E          end-to-end checks against the docker-compose cluster
+  Gregor.E2E          end-to-end checks against the compose.yaml cluster
   Gregor.Screenshots  headless renders of every screen
 scripts/seed-test-data.sh
 ```
