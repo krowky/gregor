@@ -104,8 +104,23 @@ Check("load older at start of log → empty", nothingOlder.Count == 0);
 
 // Newest + filter scans backwards until it has enough matches (regression: used to read only the newest N)
 var newestFailed = await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = "orders", StartFrom = StartFrom.Newest, Limit = 10, Filter = "value.status === 'FAILED'" });
-var expectedNewest = all.Where(m => m.Value.Display.Contains("FAILED")).OrderByDescending(m => int.Parse(m.Key.Display[6..])).Take(10).Select(m => m.Key.Display).ToHashSet();
-Check("newest + filter finds the newest matches", newestFailed.Count == 10 && newestFailed.All(m => expectedNewest.Contains(m.Key.Display)), $"got {newestFailed.Count}: {string.Join(",", newestFailed.Select(m => m.Key.Display).Take(4))}…");
+// "Newest" per partition: every returned match is newer than every FAILED message of its partition that wasn't returned.
+var allFailed = all.Where(m => m.Value.Text.Contains("FAILED")).ToList();
+var returned = newestFailed.Select(m => (m.Partition, m.Offset)).ToHashSet();
+var prefixOk = allFailed.Where(m => !returned.Contains((m.Partition, m.Offset)))
+    .All(miss => newestFailed.Where(r => r.Partition == miss.Partition).All(r => r.Offset > miss.Offset));
+Check("newest + filter returns the newest matches", newestFailed.Count == 10 && prefixOk, $"got {newestFailed.Count}, per-partition newest: {prefixOk}");
+// …and Load older continues with exactly the remaining matches, no duplicates or gaps
+var pagedSeen = newestFailed.Select(m => (m.Partition, m.Offset)).ToHashSet();
+BrowseStats? st = null;
+await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = "orders", StartFrom = StartFrom.Newest, Limit = 10, Filter = "value.status === 'FAILED'", OnCompleted = x => st = x });
+for (int page = 0; page < 10 && st is { HasOlder: true }; page++)
+{
+    var bounds = st.OlderPageBounds([0, 1, 2]); st = null;
+    foreach (var m in await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = "orders", StartFrom = StartFrom.Newest, Limit = 10, Filter = "value.status === 'FAILED'", EndBefore = bounds, OnCompleted = x => st = x }))
+        if (!pagedSeen.Add((m.Partition, m.Offset))) { pagedSeen.Clear(); break; }
+}
+Check("paging newest+filter covers every match once", pagedSeen.Count == allFailed.Count, $"{pagedSeen.Count} of {allFailed.Count}");
 
 // Filter validation for the UI
 var ff = sp.GetRequiredService<IMessageFilterFactory>();

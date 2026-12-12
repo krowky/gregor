@@ -65,26 +65,54 @@ public sealed class MessageBrowser(
             var ranges = assignments.ToDictionary(a => a.Partition.Value, a => (Start: a.Offset.Value, End: endOffsets[a.Partition.Value]));
             int emitted = 0, scanned = 0;
 
-            // "Newest" with a filter: the newest N messages may hold no match, so keep stepping backwards
-            // in growing windows until we have Limit matches, hit MaxScanned, or reach the start of the log.
+            // "Newest" with a filter: the newest N messages may hold no match, so step backwards in growing windows
+            // until we have Limit matches, hit MaxScanned, or reach the start of the log. Each window is read
+            // oldest→newest, so windows are read whole and only then is the newest Limit kept.
             var backward = req.StartFrom == StartFrom.Newest && filter is not null;
-            var window = assignments.Count == 0 ? 0 : (long)Math.Ceiling(req.Limit / (double)assignments.Count);
-
-            while (assignments.Count > 0 && !ct.IsCancellationRequested)
+            if (!backward)
             {
-                ScanWindow(consumer, assignments, endOffsets, req, filter, decoder, writer, ref emitted, ref scanned, ct);
-                if (!backward || emitted >= req.Limit || scanned >= req.MaxScanned) break;
-
-                window = Math.Min(window * 4, 100_000);
-                assignments = [];
-                endOffsets = [];
-                foreach (var (p, r) in ranges.ToList())
+                if (assignments.Count > 0)
+                    ScanWindow(consumer, assignments, endOffsets, req, filter, decoder,
+                        m => { writer.WriteAsync(m, ct).AsTask().GetAwaiter().GetResult(); emitted++; },
+                        () => emitted >= req.Limit, ref scanned, ct);
+            }
+            else
+            {
+                var collected = new List<KafkaMessage>();
+                var window = assignments.Count == 0 ? 0 : (long)Math.Ceiling(req.Limit / (double)assignments.Count);
+                while (assignments.Count > 0 && !ct.IsCancellationRequested)
                 {
-                    if (r.Start <= lows[p]) continue;
-                    var start = Math.Max(lows[p], r.Start - window);
-                    assignments.Add(new TopicPartitionOffset(req.Topic, p, start));
-                    endOffsets[p] = r.Start;
-                    ranges[p] = (start, r.End);
+                    ScanWindow(consumer, assignments, endOffsets, req, filter, decoder, collected.Add, () => false, ref scanned, ct);
+                    if (collected.Count >= req.Limit || scanned >= req.MaxScanned) break;
+
+                    window = Math.Min(window * 4, 100_000);
+                    assignments = [];
+                    endOffsets = [];
+                    foreach (var (p, r) in ranges.ToList())
+                    {
+                        if (r.Start <= lows[p]) continue;
+                        var start = Math.Max(lows[p], r.Start - window);
+                        assignments.Add(new TopicPartitionOffset(req.Topic, p, start));
+                        endOffsets[p] = r.Start;
+                        ranges[p] = (start, r.End);
+                    }
+                }
+
+                var kept = collected.OrderByDescending(m => m.Timestamp).ThenByDescending(m => m.Offset).Take(req.Limit).ToList();
+                var dropped = collected.Except(kept).ToList();
+                // "Load older" must still find matches we read but didn't return: start it just above them.
+                foreach (var p in ranges.Keys.ToList())
+                {
+                    var keptMin = kept.Where(m => m.Partition == p).Select(m => (long?)m.Offset).Min();
+                    var droppedMax = dropped.Where(m => m.Partition == p).Select(m => (long?)m.Offset).Max();
+                    if (keptMin is long km) ranges[p] = (km, ranges[p].End);
+                    else if (droppedMax is long dm) ranges[p] = (dm + 1, ranges[p].End);
+                }
+                foreach (var m in kept)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    writer.WriteAsync(m, ct).AsTask().GetAwaiter().GetResult();
+                    emitted++;
                 }
             }
 
@@ -99,8 +127,8 @@ public sealed class MessageBrowser(
     /// <summary>Reads each assigned partition from its start offset up to (excluding) its end offset.</summary>
     private static void ScanWindow(
         IConsumer<byte[], byte[]> consumer, List<TopicPartitionOffset> assignments, Dictionary<int, long> endOffsets,
-        BrowseRequest req, IMessageFilter? filter, IPayloadDecoder decoder, ChannelWriter<KafkaMessage> writer,
-        ref int emitted, ref int scanned, CancellationToken ct)
+        BrowseRequest req, IMessageFilter? filter, IPayloadDecoder decoder, Action<KafkaMessage> sink, Func<bool> limitReached,
+        ref int scanned, CancellationToken ct)
     {
         consumer.Assign(assignments);
         // Pause state can survive re-assignment (librdkafka keeps it per partition), so resume explicitly.
@@ -114,7 +142,8 @@ public sealed class MessageBrowser(
                 consumer.Pause([new TopicPartition(req.Topic, partition)]); // stop fetching past the window
         }
 
-        while (remaining.Count > 0 && emitted < req.Limit && scanned < req.MaxScanned && !ct.IsCancellationRequested)
+        var matched = 0;
+        while (remaining.Count > 0 && !limitReached() && scanned < req.MaxScanned && !ct.IsCancellationRequested)
         {
             var result = consumer.Consume(PollTimeout);
             if (result is null)
@@ -136,13 +165,13 @@ public sealed class MessageBrowser(
             if (result.Offset.Value >= endOffsets[partition] - 1) Done(partition);
 
             scanned++;
-            if (scanned % 20_000 == 0) req.OnProgress?.Invoke(scanned, emitted);
+            if (scanned % 20_000 == 0) req.OnProgress?.Invoke(scanned, matched);
             var msg = Map(result, decoder);
             if (filter is not null && !filter.Matches(msg)) continue;
 
-            // Blocking write applies back-pressure if the UI/websocket is slower than Kafka.
-            writer.WriteAsync(msg, ct).AsTask().GetAwaiter().GetResult();
-            emitted++;
+            // The streaming sink blocks when the reader is slow (back-pressure for UI/websocket).
+            sink(msg);
+            matched++;
         }
         consumer.Unassign();
     }
