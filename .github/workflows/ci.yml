@@ -1,6 +1,6 @@
 # Builds everything and runs the Core and Desktop unit + property tests on every pull request and every push to main.
 # The result shows on the pull request as a check (green tick or red cross) before you merge.
-# E2E tests need the docker-compose Kafka cluster, so they still run locally (see docs/DEVELOPMENT.md).
+# E2E tests need the compose.yaml Kafka cluster (podman compose up -d), so they still run locally (see docs/DEVELOPMENT.md).
 name: CI
 
 on:

@@ -12,7 +12,7 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 - `tests/Gregor.Core.Tests`: fast unit and property (fuzz-style) tests for Core, no broker needed (xUnit v3, CsCheck).
 - `tests/Gregor.Desktop.Tests`: stateful property tests for ViewModels (random actions, reordered server answers,
   fake clock), no broker, no window.
-- `tests/Gregor.E2E`: end-to-end checks against the docker-compose cluster. Reseeds its own data.
+- `tests/Gregor.E2E`: end-to-end checks against the `compose.yaml` cluster (Podman). Reseeds its own data.
 - `tests/Gregor.Screenshots`: renders every screen headlessly into `./screenshots`, and drives some flows and keys.
 
 ## Rules that matter
@@ -41,7 +41,7 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 ## How to verify changes
 
 ```bash
-docker compose up -d            # Kafka :9092 + Schema Registry :8081 (in a cloud sandbox, start dockerd first)
+podman compose up -d            # Kafka :9092 + Schema Registry :8081 (needs a compose provider: podman-compose)
 dotnet build
 dotnet test --project tests/Gregor.Core.Tests  # unit + property tests, no broker (about 10 s)
 dotnet test --project tests/Gregor.Desktop.Tests  # ViewModel property tests, no broker (a few seconds)
@@ -58,7 +58,7 @@ dotnet run --project tests/Gregor.Screenshots  # then look at the PNGs for UI ch
 - Set `AVALONIA_TELEMETRY_OPTOUT=1`. `GREGOR_CONFIG_DIR` points the app at a throwaway config folder, so you never
   touch real saved connections.
 - Network needs: `api.nuget.org` for packages; Docker Hub (`registry-1.docker.io`, `auth.docker.io`,
-  `production.cloudflare.docker.com`) for the compose images.
+  `production.cloudflare.docker.com`) for the compose images (pulled by Podman). The project uses Podman, not Docker.
 
 ## Releases
 

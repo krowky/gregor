@@ -2,7 +2,7 @@ using Gregor.Core;
 using Gregor.Core.Storage;
 using Microsoft.Extensions.DependencyInjection;
 
-// Reseed so every run starts from the same data (needs `docker compose up -d`).
+// Reseed so every run starts from the same data (needs `podman compose up -d`).
 var repoRoot = AppContext.BaseDirectory;
 while (!File.Exists(Path.Combine(repoRoot, "Gregor.slnx"))) repoRoot = Path.GetDirectoryName(repoRoot) ?? throw new InvalidOperationException("Run from inside the repo.");
 using (var seed = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("bash", "scripts/seed-test-data.sh") { WorkingDirectory = repoRoot, RedirectStandardOutput = true, RedirectStandardError = true })!)
