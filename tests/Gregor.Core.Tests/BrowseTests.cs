@@ -325,14 +325,22 @@ public class BrowseTests
         Assert.Equal(830, page.Stats.Ranges[0].Start);
     }
 
-    [Fact]
-    public void A_broker_that_stops_answering_ends_the_browse_after_the_stall_timeout()
+    [Theory]
+    [InlineData(StartFrom.Oldest)]
+    [InlineData(StartFrom.Newest)]
+    public async Task A_broker_that_stops_answering_ends_the_browse_with_an_error_after_the_stall_timeout(StartFrom from)
     {
-        // Nothing for 15 s (60 polls of 250 ms): stop with what there is instead of waiting forever.
+        // Nothing for 15 s (60 polls of 250 ms): stop instead of waiting forever, and say so. Reporting the partitions as
+        // read would make "Load older" continue below offsets that were never shown.
         var log = Big(1, 5, _ => 0);
         var clients = new FakeKafkaClients(log, 1) { Silent = true };
-        var page = Browse(clients, new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest }, stallAllowed: true);
-        Assert.Empty(page.Messages);
+        BrowseStats? stats = null;
+        var request = new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = from, OnCompleted = s => stats = s };
+        await Assert.ThrowsAsync<TimeoutException>(async () =>
+        {
+            await foreach (var _ in Browser(clients).BrowseAsync(request, TestContext.Current.CancellationToken)) { }
+        });
+        Assert.Null(stats);
         Assert.Equal(60, clients.Consumers.Single().Polls);
     }
 
@@ -442,6 +450,8 @@ public class BrowseTests
                     var textIsExact = payload.Format is PayloadFormat.Json or PayloadFormat.Text && SameBytes(System.Text.Encoding.UTF8.GetBytes(payload.Text), original);
                     Assert.Equal(original is { Length: > 0 } && !textIsExact, raw is not null);
                     Assert.True(SameBytes(raw ?? System.Text.Encoding.UTF8.GetBytes(payload.Text), original), $"{payload.Format} {payload.Text} doesn't give back the bytes");
+                    // Missing (a tombstone, for a value) and empty stay apart.
+                    Assert.Equal(original is null, payload.Format == PayloadFormat.Null);
                 }
 
                 // Headers: kept as sent only when the dictionary can't show them (a repeated key, a missing or non-UTF-8 value).

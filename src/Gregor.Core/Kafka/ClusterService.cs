@@ -150,32 +150,54 @@ public sealed class ClusterService(IKafkaClientFactory factory, TimeProvider tim
 
         // Apply exactly what the user confirmed (e.g. "Latest" may have moved since).
         var rows = confirmedPreview.Rows.Where(r => r.Changes).ToList();
+        // The last moment to stop with nothing changed: from here on the outcome is recorded whatever happens.
         using var admin = factory.CreateAdmin(conn);
-        var toCommit = rows.Where(r => r.New >= 0).Select(r => new TopicPartitionOffset(request.Topic, r.Partition, r.New)).ToList();
-        if (toCommit.Count > 0)
-            await admin.AlterConsumerGroupOffsetsAsync(
-                [new ConsumerGroupTopicPartitionOffsets(request.GroupId, toCommit)],
-                new AlterConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
-        var toDelete = rows.Where(r => r.New < 0).Select(r => new TopicPartition(request.Topic, r.Partition)).ToList();
-        if (toDelete.Count > 0)
-            await admin.DeleteConsumerGroupOffsetsAsync(request.GroupId, toDelete, new DeleteConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
+        ct.ThrowIfCancellationRequested();
 
+        Exception? failure = null;
+        try
+        {
+            var toCommit = rows.Where(r => r.New >= 0).Select(r => new TopicPartitionOffset(request.Topic, r.Partition, r.New)).ToList();
+            if (toCommit.Count > 0)
+                await admin.AlterConsumerGroupOffsetsAsync(
+                    [new ConsumerGroupTopicPartitionOffsets(request.GroupId, toCommit)],
+                    new AlterConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
+            var toDelete = rows.Where(r => r.New < 0).Select(r => new TopicPartition(request.Topic, r.Partition)).ToList();
+            if (toDelete.Count > 0)
+                await admin.DeleteConsumerGroupOffsetsAsync(request.GroupId, toDelete, new DeleteConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
+        }
+        catch (Exception ex) { failure = ex; }
+
+        // A failed request may still have changed some partitions (or all, with the answer lost), so a failure is
+        // recorded and can be undone like a success. Neither the audit entry nor the undo information depends on the
+        // other, or on the caller's token: the offsets have possibly changed by now.
         var at = time.GetUtcNow();
         var log = Storage.GregorPaths.ResetAuditLog;
-        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
-        var entry = System.Text.Json.JsonSerializer.Serialize(new
+        var result = new ResetResult(confirmedPreview, rows.ToDictionary(r => r.Partition, r => r.Current), at, log);
+        string? auditError = null;
+        try
         {
-            at,
-            cluster = conn.Name,
-            bootstrap = conn.BootstrapServers,
-            group = request.GroupId,
-            topic = request.Topic,
-            strategy = request.Strategy.ToString(),
-            partitions = rows.Select(r => new { partition = r.Partition, from = r.Current, to = r.New }),
-        });
-        await File.AppendAllTextAsync(log, entry + Environment.NewLine, ct);
+            Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+            var entry = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                at,
+                cluster = conn.Name,
+                bootstrap = conn.BootstrapServers,
+                group = request.GroupId,
+                topic = request.Topic,
+                strategy = request.Strategy.ToString(),
+                outcome = failure is null ? "applied" : $"failed, possibly partly applied: {failure.Message}",
+                partitions = rows.Select(r => new { partition = r.Partition, from = r.Current, to = r.New }),
+            });
+            await File.AppendAllTextAsync(log, entry + Environment.NewLine, CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { auditError = ex.Message; }
 
-        return new ResetResult(confirmedPreview, rows.ToDictionary(r => r.Partition, r => r.Current), at, log);
+        result = result with { AuditLogError = auditError };
+        if (failure is not null)
+            throw new ResetPartlyAppliedException(
+                $"The reset failed and may have been partly applied: {failure.Message} Undo puts back the previous offsets.", result, failure);
+        return result;
     }
 
     private async Task<ResetPreview> PreviewAsync(ClusterConnection conn, ResetOffsetsRequest req, CancellationToken ct)

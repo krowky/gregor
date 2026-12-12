@@ -20,7 +20,7 @@ public partial class ProduceViewModel : ObservableObject
     private Original? _original;
 
     /// <summary>What a re-sent message showed when it was opened, and the bytes to send for each part left as it was.</summary>
-    private sealed record Original(string? Key, byte[]? KeyBytes, string? Value, byte[] ValueBytes, string HeadersText, IReadOnlyList<MessageHeader> Headers);
+    private sealed record Original(string? Key, byte[]? KeyBytes, string? Value, byte[]? ValueBytes, string HeadersText, IReadOnlyList<MessageHeader> Headers);
 
     public ProduceViewModel(IMessageProducer producer, IMessageFilterFactory _, ClusterConnection connection, string topic)
     {
@@ -91,7 +91,7 @@ public partial class ProduceViewModel : ObservableObject
         Title = $"Re-send message · offset {m.Offset}";
         Topic = m.Topic;
         // The key box is one line: show JSON keys compact, as the grid does.
-        Key = m.Key.Format == PayloadFormat.Empty ? null : m.Key.Text;
+        Key = m.Key.Format is PayloadFormat.Empty or PayloadFormat.Null ? null : m.Key.Text;
         var headers = m.RawHeaders ?? m.Headers.Select(h => new MessageHeader(h.Key, Encoding.UTF8.GetBytes(h.Value))).ToList();
         HeadersText = string.Join(Environment.NewLine, headers.Select(h => $"{h.Key}: {(h.Value is null ? "" : Encoding.UTF8.GetString(h.Value))}"));
 
@@ -121,8 +121,9 @@ public partial class ProduceViewModel : ObservableObject
             Value = m.Value.Display;
         }
 
-        _original = new Original(Key, m.Key.Format == PayloadFormat.Empty ? null : m.RawKey ?? Encoding.UTF8.GetBytes(m.Key.Text),
-            Value, m.RawValue ?? Encoding.UTF8.GetBytes(m.Value.Text), HeadersText, headers);
+        // A missing key or value (a null value is a tombstone) is sent missing again, an empty one empty.
+        _original = new Original(Key, m.Key.Format == PayloadFormat.Null ? null : m.RawKey ?? Encoding.UTF8.GetBytes(m.Key.Text),
+            Value, m.Value.Format == PayloadFormat.Null ? null : m.RawValue ?? Encoding.UTF8.GetBytes(m.Value.Text), HeadersText, headers);
     }
 
     /// <summary>Why the value isn't valid JSON, if it looks like JSON (or, when <paramref name="strict"/>, in any case).</summary>
@@ -150,7 +151,8 @@ public partial class ProduceViewModel : ObservableObject
             $"Key: {(string.IsNullOrEmpty(Key) ? "(none)" : Key)}{(IsKeyUnchanged && Key is not null ? " (original bytes)" : "")}\n" +
             $"Headers: {(headers.Count == 0 ? "(none)" : string.Join(", ", headers.Select(h => $"{h.Key}={h.Value}")))}{(AreHeadersUnchanged && headers.Count > 0 ? " (original bytes)" : "")}\n" +
             $"Value: {(IsRawValue ? $"{_rawValue!.Length:N0} bytes, unchanged"
-                : IsValueUnchanged ? $"unchanged, original bytes ({_original!.ValueBytes.Length:N0} bytes{(_schemaId is int id ? $", schema {id}" : "")})"
+                : IsValueUnchanged && _original!.ValueBytes is null ? "unchanged: none (a tombstone)"
+                : IsValueUnchanged ? $"unchanged, original bytes ({_original!.ValueBytes!.Length:N0} bytes{(_schemaId is int id ? $", schema {id}" : "")})"
                 : _schemaId is int sid ? $"edited, encoded with schema {sid}"
                 : $"{(Value ?? "").Length:N0} characters{(HasValueWarning ? ", not valid JSON: sent as plain text" : "")}")}";
         IsReviewing = true;
@@ -169,7 +171,7 @@ public partial class ProduceViewModel : ObservableObject
         try
         {
             var request = new ProduceRequest(_connection.Id, Topic.Trim(), string.IsNullOrEmpty(Key) ? null : Key,
-                IsRawValue ? null : Value, null, Partition)
+                IsRawValue || (IsValueUnchanged && _original!.ValueBytes is null) ? null : Value, null, Partition)
             {
                 RawKey = IsKeyUnchanged ? _original!.KeyBytes : null,
                 RawValue = _rawValue ?? (IsValueUnchanged ? _original!.ValueBytes : null),

@@ -165,15 +165,23 @@ internal static class SecretProcess
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
         using var p = Process.Start(psi) ?? throw new InvalidOperationException($"Couldn't start {file}");
+        // Both outputs are read at the same time (one filling up while the other is read would block both processes),
+        // and in the background, so the timeout below also covers a tool that hangs without closing them (a keyring
+        // waiting to be unlocked, say). The callers hold the connection store's lock.
+        var output = p.StandardOutput.ReadToEndAsync();
+        var error = p.StandardError.ReadToEndAsync();
         if (stdin is not null)
         {
             p.StandardInput.Write(stdin);
             p.StandardInput.Close();
         }
-        var output = p.StandardOutput.ReadToEnd();
-        var error = p.StandardError.ReadToEnd();
-        if (!p.WaitForExit(10_000)) { p.Kill(); throw new TimeoutException($"{file} timed out"); }
-        if (p.ExitCode != 0) throw new InvalidOperationException($"{file} failed ({p.ExitCode}): {error.Trim()}");
-        return output;
+        var timeout = TimeSpan.FromSeconds(10);
+        if (!p.WaitForExit(timeout) || !Task.WaitAll([output, error], timeout))
+        {
+            try { p.Kill(entireProcessTree: true); } catch (InvalidOperationException) { /* already exited */ }
+            throw new TimeoutException($"{file} didn't answer within {timeout.TotalSeconds:0} s");
+        }
+        if (p.ExitCode != 0) throw new InvalidOperationException($"{file} failed ({p.ExitCode}): {error.Result.Trim()}");
+        return output.Result;
     }
 }

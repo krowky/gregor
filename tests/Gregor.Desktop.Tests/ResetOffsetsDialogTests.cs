@@ -38,7 +38,13 @@ public class ResetOffsetsDialogTests
 
     public sealed record ClickUndo : Step
     {
-        internal override void Run(Scenario s) { if (s.Vm.UndoCommand.CanExecute(null)) s.Vm.UndoCommand.Execute(null); }
+        internal override void Run(Scenario s)
+        {
+            if (!s.Vm.UndoCommand.CanExecute(null)) return;
+            // Undoing a reset that failed part way is acting on why it failed: the reason may go from the screen.
+            s.Cluster.ForgetApplyFailure();
+            s.Vm.UndoCommand.Execute(null);
+        }
     }
 
     public sealed record Wait(int Milliseconds) : Step { internal override void Run(Scenario s) => s.Time.Advance(TimeSpan.FromMilliseconds(Milliseconds)); }
@@ -61,6 +67,11 @@ public class ResetOffsetsDialogTests
     public sealed record FailApply(int Index) : Step
     {
         internal override void Run(Scenario s) { if (s.Cluster.PendingApplies.Count > 0) s.Cluster.FailApply(Index); }
+    }
+
+    public sealed record PartlyApply(int Index) : Step
+    {
+        internal override void Run(Scenario s) { if (s.Cluster.PendingApplies.Count > 0) s.Cluster.PartlyApply(Index); }
     }
 
     public sealed record OtherConsumerCommits(int Partition, long Offset) : Step
@@ -92,6 +103,7 @@ public class ResetOffsetsDialogTests
         (1, AnyIndex.Select(x => (Step)new FailPreview(x))),
         (4, AnyIndex.Select(x => (Step)new AnswerApply(x))),
         (1, AnyIndex.Select(x => (Step)new FailApply(x))),
+        (1, AnyIndex.Select(x => (Step)new PartlyApply(x))),
         (1, Gen.Select(Gen.Int[0, PartitionIds.Length - 1], Gen.Long[0, 120], (p, o) => (Step)new OtherConsumerCommits(p, o))),
         (1, Gen.Const((Step)new ConsumerJoins())),
         (1, Gen.Const((Step)new ConsumerLeaves())));
@@ -149,6 +161,8 @@ public class ResetOffsetsDialogTests
                 Violations.Add("Apply is enabled while the group has active members.");
             if (Cluster.Applied is not null && !(Vm.IsDone && ReferenceEquals(Vm.Preview, Cluster.Applied)))
                 Violations.Add("After a reset was written, the dialog doesn't show exactly what was applied.");
+            if (Cluster.PartlyApplied && Cluster.Undos == 0 && !Vm.IsApplying && !(Vm.IsDone && Vm.CanUndo))
+                Violations.Add("A reset that may have been partly applied can't be undone.");
             if (Cluster.Undos > 1)
                 Violations.Add("Undo was applied more than once.");
             if (Cluster.ApplyFailure is { } reason && !Vm.IsApplying && Vm.Error is null)

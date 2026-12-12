@@ -244,6 +244,27 @@ public class AvroTests
     }
 
     [Fact]
+    public void Many_blocks_of_items_that_take_no_bytes_are_refused()
+    {
+        // Nulls take no bytes, so each block's count only has to fit the bytes left: 1,000 two-byte block headers of 64
+        // nulls each, before a 100-byte field, describe 64,000 items in about 2 KB. On a 1 MB message the same trick
+        // describes ~10^11 items, which hangs the app or runs it out of memory.
+        const string schema = """{"type":"record","name":"R","fields":[{"name":"a","type":{"type":"array","items":"null"}},{"name":"pad","type":"bytes"}]}""";
+        var body = new ProtoWriter();
+        for (var i = 0; i < 1_000; i++) body.Varint(ProtoWriter.ZigZag(64));
+        body.Varint(0).Varint(ProtoWriter.ZigZag(100));
+        var bytes = body.ToArray().Concat(new byte[100]).ToArray();
+        var decoded = new PayloadDecoder(TestSupport.Registry((1, schema, SchemaType.Avro))).Decode(TestSupport.Frame(1, bytes));
+        Assert.Equal(PayloadFormat.SchemaRegistry, decoded.Format);
+
+        // A few nulls, fewer than the message's bytes, still decode.
+        var few = new ProtoWriter().Varint(ProtoWriter.ZigZag(2)).Varint(0).Varint(ProtoWriter.ZigZag(1)).ToArray().Concat(new byte[] { 0x41 }).ToArray();
+        decoded = new PayloadDecoder(TestSupport.Registry((1, schema, SchemaType.Avro))).Decode(TestSupport.Frame(1, few));
+        Assert.Equal(PayloadFormat.Avro, decoded.Format);
+        Assert.Equal("""{"a":[null,null],"pad":"QQ=="}""", decoded.Text);
+    }
+
+    [Fact]
     public void Huge_string_length_does_not_allocate()
         => AssertSafe(new ProtoWriter().Varint(0).Varint(0).Varint(0).Varint(0).Varint(0).Varint(0).Varint(0).Varint(0)
             .Varint(0).Varint(0).Varint(2).Varint(ProtoWriter.ZigZag(1_000_000_000)).ToArray()); // note = 1 GB string

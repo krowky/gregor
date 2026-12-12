@@ -160,8 +160,16 @@ public partial class ResetOffsetsViewModel : ObservableObject
             _result = await _clusters.ApplyResetAsync(BuildRequest(), Preview!);
             IsDone = true;
             CanUndo = true;
-            DoneText = $"Offsets of {GroupId} on {Topic} were reset at {_result.AppliedAt:HH:mm:ss} UTC. "
-                     + $"The previous offsets are in the audit log ({_result.AuditLogPath}).";
+            DoneText = $"Offsets of {GroupId} on {Topic} were reset at {_result.AppliedAt:HH:mm:ss} UTC. " + WherePreviousOffsetsAre(_result);
+        }
+        catch (ResetPartlyAppliedException ex)
+        {
+            // Some partitions may have changed: offer Undo as after a reset that went through.
+            _result = ex.Result;
+            Error = ex.Message;
+            IsDone = true;
+            CanUndo = true;
+            DoneText = $"The reset of {GroupId} on {Topic} failed and may have been partly applied. " + WherePreviousOffsetsAre(_result);
         }
         catch (Exception ex)
         {
@@ -171,6 +179,11 @@ public partial class ResetOffsetsViewModel : ObservableObject
         }
         finally { IsApplying = false; }
     }
+
+    private static string WherePreviousOffsetsAre(ResetResult r) => r.AuditLogError is null
+        ? $"The previous offsets are in the audit log ({r.AuditLogPath})."
+        : $"The audit log couldn't be written ({r.AuditLogError}). The previous offsets were "
+          + string.Join(", ", r.PreviousOffsets.OrderBy(p => p.Key).Select(p => $"partition {p.Key}: {(p.Value < 0 ? "none" : p.Value)}")) + ".";
 
     private bool CanRunUndo() => CanUndo && !IsApplying;
 
