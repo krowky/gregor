@@ -90,14 +90,14 @@ public sealed record BrowseRequest
     public int MaxScanned { get; init; } = 100_000;
 }
 
-/// <param name="Ranges">Per partition: first offset scanned (inclusive) and the end bound (exclusive).</param>
-public sealed record BrowseStats(int Scanned, int Matched, IReadOnlyDictionary<int, (long Start, long End)> Ranges)
+/// <param name="Ranges">Per partition: where reading started (inclusive) and the end bound (exclusive). For "Newest", Start
+/// is where the next "Load older" page continues: every match from there up was returned, nothing below it was.</param>
+/// <param name="HasOlder">Whether any partition has messages below its Start that are still in the log.</param>
+public sealed record BrowseStats(int Scanned, int Matched, IReadOnlyDictionary<int, (long Start, long End)> Ranges, bool HasOlder)
 {
     /// <summary>EndBefore for the next "Load older" page: everything below what was scanned. Empty/skipped partitions → 0.</summary>
     public IReadOnlyDictionary<int, long> OlderPageBounds(IEnumerable<int> allPartitions)
         => allPartitions.ToDictionary(p => p, p => Ranges.TryGetValue(p, out var r) ? r.Start : 0L);
-
-    public bool HasOlder => Ranges.Values.Any(r => r.Start > 0);
 }
 
 public enum PayloadFormat { Empty, Json, Text, Binary, Avro, JsonSchema, Protobuf, SchemaRegistry }

@@ -2,8 +2,25 @@ using Confluent.Kafka;
 
 namespace Gregor.Core.Kafka;
 
+/// <summary>
+/// Where Core gets its Kafka clients. Everything that talks to a broker goes through this, so the code around the
+/// clients (browsing, resets, producing) can run against any implementation of the Confluent client interfaces.
+/// </summary>
+public interface IKafkaClientFactory
+{
+    Task<ClusterConnection> GetConnectionAsync(Guid clusterId, CancellationToken ct);
+    IAdminClient CreateAdmin(ClusterConnection c);
+
+    /// <summary>
+    /// A browsing consumer: manual Assign(), auto-commit off, offset store off, partition EOF events on, and a
+    /// throwaway group id, so it never moves anyone's committed offsets.
+    /// </summary>
+    IConsumer<byte[], byte[]> CreateBrowsingConsumer(ClusterConnection c);
+    IProducer<byte[], byte[]> CreateProducer(ClusterConnection c);
+}
+
 /// <summary>Builds Confluent client configs from a saved connection. Single place to handle SSL/SASL options.</summary>
-public sealed class KafkaClientFactory(IClusterConnectionStore store)
+public sealed class KafkaClientFactory(IClusterConnectionStore store) : IKafkaClientFactory
 {
     public async Task<ClusterConnection> GetConnectionAsync(Guid clusterId, CancellationToken ct)
         => await store.GetAsync(clusterId, ct) ?? throw new KeyNotFoundException($"Cluster connection {clusterId} not found.");
