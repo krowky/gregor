@@ -19,7 +19,6 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
 {
     private const int MaxDisplayBytes = 64 * 1024;
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true };
 
     // Parsed schemas are immutable and shared across decoders/sessions.
     private static readonly ConcurrentDictionary<(ISchemaRegistryClient, int), Lazy<RegisteredSchema>> SchemaCache = new();
@@ -50,20 +49,31 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
         try { text = StrictUtf8.GetString(bytes.Length > MaxDisplayBytes ? bytes[..MaxDisplayBytes] : bytes); }
         catch (DecoderFallbackException) { return new DecodedPayload(PayloadFormat.Binary, ToHex(bytes), schemaId); }
 
-        var trimmed = text.AsSpan().TrimStart();
+        var trimmed = text.AsSpan().Trim();
         if (trimmed.Length > 0 && (trimmed[0] == '{' || trimmed[0] == '['))
         {
-            try
+            // Validate cheaply; keep the original text unless it is multi-line (then compact it for the grid).
+            if (IsValidJson(text))
             {
-                using var doc = JsonDocument.Parse(text);
-                return new DecodedPayload(jsonFormat,
-                    JsonSerializer.Serialize(doc.RootElement, Pretty), schemaId,
-                    Compact: JsonSerializer.Serialize(doc.RootElement));
+                var compact = text.Contains('\n') ? Compact(text) : trimmed.ToString();
+                return new DecodedPayload(jsonFormat, compact, schemaId);
             }
-            catch (JsonException) { /* fall through to text */ }
         }
 
         return new DecodedPayload(PayloadFormat.Text, text, schemaId);
+    }
+
+    private static bool IsValidJson(string text)
+    {
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(text), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+        try { while (reader.Read()) { } return reader.BytesConsumed > 0; }
+        catch (JsonException) { return false; }
+    }
+
+    private static string Compact(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        return JsonSerializer.Serialize(doc.RootElement);
     }
 
     private DecodedPayload? TryDecodeWithRegistry(int schemaId, ReadOnlySpan<byte> body)
@@ -89,8 +99,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
                     using (var ms = new MemoryStream(body.ToArray()))
                     {
                         var datum = schema.AvroReader!.Read(null!, new BinaryDecoder(ms));
-                        var json = AvroJson.Write(datum, indented: true);
-                        return new DecodedPayload(PayloadFormat.Avro, json, schemaId, Compact: AvroJson.Write(datum, indented: false));
+                        return new DecodedPayload(PayloadFormat.Avro, AvroJson.Write(datum, indented: false), schemaId);
                     }
                 case SchemaType.Json:
                     return DecodePlain(body, PayloadFormat.JsonSchema, schemaId);

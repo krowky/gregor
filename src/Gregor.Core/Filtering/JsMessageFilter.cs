@@ -39,14 +39,21 @@ internal sealed class JsMessageFilter : IMessageFilter
             .TimeoutInterval(TimeSpan.FromMilliseconds(100))
             .LimitRecursion(64));
 
+        // JSON.parse is the expensive part, so only parse what the expression mentions.
+        var usesKey = System.Text.RegularExpressions.Regex.IsMatch(expression, @"\bkey\b");
+        var usesValue = System.Text.RegularExpressions.Regex.IsMatch(expression, @"\bvalue\b");
+
         // Wrap the user expression in a function once, so parse errors surface before any message is read.
         try
         {
             _predicate = _engine.Evaluate($$"""
             (function (rawKey, rawValue, headers, partition, offset, timestamp) {
-                function parse(s) { try { return JSON.parse(s); } catch (e) { return s; } }
-                const key = parse(rawKey);
-                const value = parse(rawValue);
+                function parse(s) {
+                    if (typeof s !== 'string' || (s[0] !== '{' && s[0] !== '[')) return s;
+                    try { return JSON.parse(s); } catch (e) { return s; }
+                }
+                const key = {{(usesKey ? "parse(rawKey)" : "rawKey")}};
+                const value = {{(usesValue ? "parse(rawValue)" : "undefined")}};
                 return ({{expression}});
             })
             """);
@@ -72,7 +79,7 @@ internal sealed class JsMessageFilter : IMessageFilter
         }
     }
 
-    private static object? RawOrNull(DecodedPayload p) => p.Format is PayloadFormat.Empty ? null : p.Display;
+    private static object? RawOrNull(DecodedPayload p) => p.Format is PayloadFormat.Empty ? null : p.Text;
 }
 
 public sealed class FilterSyntaxException(string expression, string detail, Exception inner)

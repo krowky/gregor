@@ -79,6 +79,9 @@ public sealed record BrowseRequest
 
     /// <summary>Called once reading finishes, with what was scanned (for paging and "N scanned" in the UI).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public Action<BrowseStats>? OnCompleted { get; init; }
+
+    /// <summary>Called from the reading thread about every 20,000 scanned messages: (scanned, matched).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public Action<int, int>? OnProgress { get; init; }
     /// <summary>Max messages returned (after filtering).</summary>
     public int Limit { get; init; } = 500;
     /// <summary>JavaScript boolean expression, e.g. <c>value.status === 'FAILED' &amp;&amp; key.startsWith('order-')</c>.</summary>
@@ -99,18 +102,46 @@ public sealed record BrowseStats(int Scanned, int Matched, IReadOnlyDictionary<i
 
 public enum PayloadFormat { Empty, Json, Text, Binary, Avro, JsonSchema, Protobuf, SchemaRegistry }
 
-/// <param name="Display">Full, human-friendly form (pretty-printed JSON) for detail views.</param>
-/// <param name="Compact">Single-line form for grids/lists; falls back to <paramref name="Display"/>.</param>
-public sealed record DecodedPayload(PayloadFormat Format, string Display, int? SchemaId = null, string? Compact = null)
+/// <summary>
+/// A decoded key or value. Only the compact <see cref="Text"/> is stored (memory matters at 100k+ messages);
+/// the pretty-printed <see cref="Display"/> is computed on demand for the one message being inspected.
+/// </summary>
+public sealed record DecodedPayload(PayloadFormat Format, string Text, int? SchemaId = null)
 {
     private const int PreviewLength = 300;
+    private static readonly System.Text.Json.JsonSerializerOptions Pretty = new() { WriteIndented = true };
 
-    /// <summary>One line, truncated — what a message grid should show.</summary>
+    public bool IsJson => Format is PayloadFormat.Json or PayloadFormat.Avro or PayloadFormat.JsonSchema or PayloadFormat.Protobuf
+        && Text.Length > 0 && Text[0] is '{' or '[';
+
+    /// <summary>Human-friendly form: pretty-printed JSON for JSON-like formats, else the text.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Display
+    {
+        get
+        {
+            if (!IsJson) return Text;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(Text);
+                return System.Text.Json.JsonSerializer.Serialize(doc.RootElement, Pretty);
+            }
+            catch (System.Text.Json.JsonException) { return Text; }
+        }
+    }
+
+    /// <summary>Single-line form (same as <see cref="Text"/>).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Compact => Text;
+
+    /// <summary>One line, truncated — what a message grid shows.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string Preview
     {
         get
         {
-            var line = (Compact ?? Display).ReplaceLineEndings(" ");
+            var t = Text.Length > PreviewLength * 2 ? Text[..(PreviewLength * 2)] : Text;
+            var line = t.ReplaceLineEndings(" ");
             return line.Length <= PreviewLength ? line : line[..PreviewLength] + "…";
         }
     }
@@ -126,7 +157,10 @@ public sealed record KafkaMessage(
     IReadOnlyDictionary<string, string> Headers,
     int SizeBytes)
 {
-    /// <summary>Original bytes, so a message can be re-sent exactly (e.g. Avro). Not sent over the wire to web clients.</summary>
+    /// <summary>
+    /// Original bytes for non-text payloads (Avro, Protobuf, binary…), so they can be re-sent exactly.
+    /// Null for JSON/text, whose bytes are the UTF-8 of <see cref="DecodedPayload.Text"/> (saves memory). Not sent to web clients.
+    /// </summary>
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawKey { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawValue { get; init; }
 }

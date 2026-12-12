@@ -15,13 +15,16 @@ public partial class MessagesViewModel(
     IDialogService dialogs) : ObservableObject
 {
     private const string AllPartitions = "All partitions";
+    /// <summary>How many messages one read may scan with a filter (Load older continues from there).</summary>
+    public const int MaxScanned = 1_000_000;
     private CancellationTokenSource? _browseCts;
     private ClusterConnection? _connection;
     private IReadOnlyDictionary<int, long>? _unconsumedStarts;
     private BrowseStats? _lastStats;
     private List<int> _partitionIds = [];
 
-    public ObservableCollection<KafkaMessage> Messages { get; } = [];
+    /// <summary>Replaced as a whole after each read (one notification instead of one per row — matters at 100k rows).</summary>
+    [ObservableProperty] private ObservableCollection<KafkaMessage> _messages = [];
     public ObservableCollection<string> PartitionOptions { get; } = [AllPartitions];
 
     [ObservableProperty]
@@ -96,7 +99,7 @@ public partial class MessagesViewModel(
         _browseCts?.Cancel();
         _connection = connection;
         Topic = null;
-        Messages.Clear();
+        Messages = [];
         Summary = "";
         Error = null;
         ClearUnconsumedState();
@@ -184,7 +187,7 @@ public partial class MessagesViewModel(
 
         if (!olderPage)
         {
-            Messages.Clear();
+            Messages = [];
             SelectedMessage = null;
         }
         Error = null;
@@ -193,7 +196,14 @@ public partial class MessagesViewModel(
         Summary = olderPage ? "Loading older messages…" : $"Reading {Topic.Name}…";
 
         BrowseStats? stats = null;
-        var request = BuildRequest(olderPage) with { OnCompleted = s => stats = s };
+        var request = BuildRequest(olderPage) with
+        {
+            OnCompleted = s => stats = s,
+            OnProgress = (scannedSoFar, matched) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (cts == _browseCts) Summary = $"Scanning… {scannedSoFar:N0} scanned · {matched:N0} {(string.IsNullOrWhiteSpace(Filter) ? "messages" : "matches")}";
+            }),
+        };
         var batch = new List<KafkaMessage>();
 
         try
@@ -209,7 +219,7 @@ public partial class MessagesViewModel(
             var ordered = request.StartFrom == StartFrom.Newest
                 ? batch.OrderByDescending(m => m.Timestamp).ThenByDescending(m => m.Offset)
                 : batch.OrderBy(m => m.Timestamp).ThenBy(m => m.Offset);
-            foreach (var m in ordered) Messages.Add(m);
+            Messages = olderPage ? new(Messages.Concat(ordered)) : new(ordered);
             if (!olderPage) SelectedMessage = Messages.FirstOrDefault();
 
             _lastStats = stats;
@@ -220,7 +230,7 @@ public partial class MessagesViewModel(
         {
             if (cts == _browseCts)
             {
-                foreach (var m in batch) Messages.Add(m);
+                Messages = olderPage ? new(Messages.Concat(batch)) : new(batch);
                 Summary = $"Stopped · {Messages.Count:N0} messages";
             }
         }
@@ -248,12 +258,13 @@ public partial class MessagesViewModel(
             return new BrowseRequest
             {
                 ClusterId = _connection!.Id, Topic = Topic!.Name, StartFrom = StartFrom.Newest, Partition = partition, Limit = limit,
-                Filter = Filter, EndBefore = _lastStats!.OlderPageBounds(_partitionIds),
+                Filter = Filter, MaxScanned = MaxScanned, EndBefore = _lastStats!.OlderPageBounds(_partitionIds),
             };
 
         var request = new BrowseRequest
         {
             ClusterId = _connection!.Id, Topic = Topic!.Name, StartFrom = StartFrom, Partition = partition, Limit = limit, Filter = Filter,
+            MaxScanned = MaxScanned,
         };
 
         return StartFrom switch
@@ -273,7 +284,8 @@ public partial class MessagesViewModel(
         var order = StartFrom == StartFrom.Newest || olderPage ? "newest first" : "oldest first";
         var scanned = !string.IsNullOrWhiteSpace(Filter) && stats is not null ? $" · {stats.Scanned:N0} scanned" : "";
         var older = olderPage && added == 0 ? " · no older messages" : "";
-        return $"{Messages.Count:N0} {(string.IsNullOrWhiteSpace(Filter) ? "messages" : "matches")}{scanned} · {order}{older}";
+        var capped = stats is not null && stats.Scanned >= MaxScanned ? $" · stopped at the {MaxScanned:N0}-message scan limit" : "";
+        return $"{Messages.Count:N0} {(string.IsNullOrWhiteSpace(Filter) ? "messages" : "matches")}{scanned} · {order}{older}{capped}";
     }
 
     [RelayCommand(CanExecute = nameof(HasSelection))]

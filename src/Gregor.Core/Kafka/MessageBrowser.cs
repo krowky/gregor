@@ -17,6 +17,7 @@ public sealed class MessageBrowser(
 {
     private static readonly TimeSpan MetadataTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PollTimeout = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(15);
 
     public async IAsyncEnumerable<KafkaMessage> BrowseAsync(BrowseRequest request, [EnumeratorCancellation] CancellationToken ct = default)
     {
@@ -60,34 +61,31 @@ public sealed class MessageBrowser(
         try
         {
             using var consumer = factory.CreateBrowsingConsumer(conn);
-            var (assignments, endOffsets) = ResolveStartPositions(conn, consumer, req);
-
+            var (assignments, endOffsets, lows) = ResolveStartPositions(conn, consumer, req);
             var ranges = assignments.ToDictionary(a => a.Partition.Value, a => (Start: a.Offset.Value, End: endOffsets[a.Partition.Value]));
-            if (assignments.Count == 0) { req.OnCompleted?.Invoke(new BrowseStats(0, 0, ranges)); return; }
-            consumer.Assign(assignments);
-
-            var remaining = new HashSet<int>(assignments.Select(a => a.Partition.Value));
             int emitted = 0, scanned = 0;
 
-            while (remaining.Count > 0 && emitted < req.Limit && scanned < req.MaxScanned && !ct.IsCancellationRequested)
+            // "Newest" with a filter: the newest N messages may hold no match, so keep stepping backwards
+            // in growing windows until we have Limit matches, hit MaxScanned, or reach the start of the log.
+            var backward = req.StartFrom == StartFrom.Newest && filter is not null;
+            var window = assignments.Count == 0 ? 0 : (long)Math.Ceiling(req.Limit / (double)assignments.Count);
+
+            while (assignments.Count > 0 && !ct.IsCancellationRequested)
             {
-                var result = consumer.Consume(PollTimeout);
-                if (result is null) continue;
+                ScanWindow(consumer, assignments, endOffsets, req, filter, decoder, writer, ref emitted, ref scanned, ct);
+                if (!backward || emitted >= req.Limit || scanned >= req.MaxScanned) break;
 
-                var partition = result.Partition.Value;
-                if (result.IsPartitionEOF) { remaining.Remove(partition); continue; }
-
-                // Stop at the high watermark captured at start, so a busy topic doesn't stream forever.
-                if (result.Offset.Value >= endOffsets[partition] - 1) remaining.Remove(partition);
-                if (result.Offset.Value >= endOffsets[partition]) continue;
-
-                scanned++;
-                var msg = Map(result, decoder);
-                if (filter is not null && !filter.Matches(msg)) continue;
-
-                // Blocking write applies back-pressure if the UI/websocket is slower than Kafka.
-                writer.WriteAsync(msg, ct).AsTask().GetAwaiter().GetResult();
-                emitted++;
+                window = Math.Min(window * 4, 100_000);
+                assignments = [];
+                endOffsets = [];
+                foreach (var (p, r) in ranges.ToList())
+                {
+                    if (r.Start <= lows[p]) continue;
+                    var start = Math.Max(lows[p], r.Start - window);
+                    assignments.Add(new TopicPartitionOffset(req.Topic, p, start));
+                    endOffsets[p] = r.Start;
+                    ranges[p] = (start, r.End);
+                }
             }
 
             consumer.Close();
@@ -98,7 +96,58 @@ public sealed class MessageBrowser(
         finally { writer.TryComplete(error); }
     }
 
-    private (List<TopicPartitionOffset> Assignments, Dictionary<int, long> EndOffsets) ResolveStartPositions(
+    /// <summary>Reads each assigned partition from its start offset up to (excluding) its end offset.</summary>
+    private static void ScanWindow(
+        IConsumer<byte[], byte[]> consumer, List<TopicPartitionOffset> assignments, Dictionary<int, long> endOffsets,
+        BrowseRequest req, IMessageFilter? filter, IPayloadDecoder decoder, ChannelWriter<KafkaMessage> writer,
+        ref int emitted, ref int scanned, CancellationToken ct)
+    {
+        consumer.Assign(assignments);
+        // Pause state can survive re-assignment (librdkafka keeps it per partition), so resume explicitly.
+        consumer.Resume(assignments.Select(a => a.TopicPartition));
+        var remaining = new HashSet<int>(assignments.Select(a => a.Partition.Value));
+        var quietPolls = 0;
+
+        void Done(int partition)
+        {
+            if (remaining.Remove(partition))
+                consumer.Pause([new TopicPartition(req.Topic, partition)]); // stop fetching past the window
+        }
+
+        while (remaining.Count > 0 && emitted < req.Limit && scanned < req.MaxScanned && !ct.IsCancellationRequested)
+        {
+            var result = consumer.Consume(PollTimeout);
+            if (result is null)
+            {
+                // Offsets can have gaps (transaction markers, compaction), so the message at end-1 may never come.
+                // When polls go quiet, a partition whose position reached its end is done.
+                foreach (var p in remaining.ToList())
+                    if (consumer.Position(new TopicPartition(req.Topic, p)).Value >= endOffsets[p]) Done(p);
+                // Safety net: nothing at all for StallTimeout → stop instead of waiting forever.
+                if (++quietPolls * PollTimeout.TotalMilliseconds >= StallTimeout.TotalMilliseconds)
+                    foreach (var p in remaining.ToList()) Done(p);
+                continue;
+            }
+            quietPolls = 0;
+
+            var partition = result.Partition.Value;
+            if (result.IsPartitionEOF) { Done(partition); continue; }
+            if (!remaining.Contains(partition) || result.Offset.Value >= endOffsets[partition]) { Done(partition); continue; }
+            if (result.Offset.Value >= endOffsets[partition] - 1) Done(partition);
+
+            scanned++;
+            if (scanned % 20_000 == 0) req.OnProgress?.Invoke(scanned, emitted);
+            var msg = Map(result, decoder);
+            if (filter is not null && !filter.Matches(msg)) continue;
+
+            // Blocking write applies back-pressure if the UI/websocket is slower than Kafka.
+            writer.WriteAsync(msg, ct).AsTask().GetAwaiter().GetResult();
+            emitted++;
+        }
+        consumer.Unassign();
+    }
+
+    private (List<TopicPartitionOffset> Assignments, Dictionary<int, long> EndOffsets, Dictionary<int, long> Lows) ResolveStartPositions(
         ClusterConnection conn, IConsumer<byte[], byte[]> consumer, BrowseRequest req)
     {
         List<int> partitionIds;
@@ -162,8 +211,10 @@ public sealed class MessageBrowser(
             endOffsets[p] = high;
         }
 
-        return (assignments, endOffsets);
+        return (assignments, endOffsets, watermarks.ToDictionary(w => w.Key, w => w.Value.Low.Value));
     }
+
+    private static bool IsText(DecodedPayload p) => p.Format is PayloadFormat.Json or PayloadFormat.Text or PayloadFormat.Empty;
 
     private static KafkaMessage Map(ConsumeResult<byte[], byte[]> r, IPayloadDecoder decoder)
     {
@@ -172,6 +223,8 @@ public sealed class MessageBrowser(
             foreach (var h in hs)
                 headers[h.Key] = h.GetValueBytes() is { } b ? Encoding.UTF8.GetString(b) : "";
 
+        var key = decoder.Decode(r.Message.Key ?? []);
+        var value = decoder.Decode(r.Message.Value ?? []);
         var keyLen = r.Message.Key?.Length ?? 0;
         var valLen = r.Message.Value?.Length ?? 0;
 
@@ -180,13 +233,13 @@ public sealed class MessageBrowser(
             r.Partition.Value,
             r.Offset.Value,
             r.Message.Timestamp.UtcDateTime,
-            decoder.Decode(r.Message.Key ?? []),
-            decoder.Decode(r.Message.Value ?? []),
+            key,
+            value,
             headers,
             keyLen + valLen)
         {
-            RawKey = r.Message.Key,
-            RawValue = r.Message.Value,
+            RawKey = IsText(key) ? null : r.Message.Key,
+            RawValue = IsText(value) ? null : r.Message.Value,
         };
     }
 }

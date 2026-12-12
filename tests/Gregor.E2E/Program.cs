@@ -102,6 +102,11 @@ Check("load older: next page, no overlap, contiguous", page2.Count == 30 && over
 var nothingOlder = await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = "orders", StartFrom = StartFrom.Newest, Limit = 30, EndBefore = new Dictionary<int, long> { [0] = 0, [1] = 0, [2] = 0 } });
 Check("load older at start of log → empty", nothingOlder.Count == 0);
 
+// Newest + filter scans backwards until it has enough matches (regression: used to read only the newest N)
+var newestFailed = await Browse(new BrowseRequest { ClusterId = conn.Id, Topic = "orders", StartFrom = StartFrom.Newest, Limit = 10, Filter = "value.status === 'FAILED'" });
+var expectedNewest = all.Where(m => m.Value.Display.Contains("FAILED")).OrderByDescending(m => int.Parse(m.Key.Display[6..])).Take(10).Select(m => m.Key.Display).ToHashSet();
+Check("newest + filter finds the newest matches", newestFailed.Count == 10 && newestFailed.All(m => expectedNewest.Contains(m.Key.Display)), $"got {newestFailed.Count}: {string.Join(",", newestFailed.Select(m => m.Key.Display).Take(4))}…");
+
 // Filter validation for the UI
 var ff = sp.GetRequiredService<IMessageFilterFactory>();
 Check("filter validate ok/error", ff.Validate("value.status === 'X'") is null && ff.Validate("value.status ===") == "The expression looks incomplete" && ff.Validate("value..x") is { } e2 && !e2.Contains("anonymous"), $"{ff.Validate("value.status ===")} | {ff.Validate("value..x")}");
