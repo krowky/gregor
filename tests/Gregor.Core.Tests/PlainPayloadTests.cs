@@ -81,6 +81,33 @@ public class PlainPayloadTests
             }
             else Assert.NotEqual(PayloadFormat.Binary, decoded.Format);
         }, iter: 2_000);
+
+    [Fact]
+    public void A_schema_registry_message_without_a_registry_says_so()
+    {
+        var decoded = Decoder.Decode([0, 0, 0, 0, 7, 0x01, 0xAB]);
+        Assert.Equal(PayloadFormat.SchemaRegistry, decoded.Format);
+        Assert.Equal(7, decoded.SchemaId);
+        Assert.Equal("<schema 7, no Schema Registry configured> 01AB", decoded.Text);
+    }
+
+    [Fact]
+    public void Long_binary_shows_the_first_KiB_and_how_much_more_there_is()
+    {
+        Assert.Equal(new string('F', 2048), Decoder.Decode(Enumerable.Repeat((byte)0xFF, 1024).ToArray()).Text);
+        Assert.Equal(new string('F', 2048) + "… (+976 bytes)", Decoder.Decode(Enumerable.Repeat((byte)0xFF, 2000).ToArray()).Text);
+    }
+
+    [Theory]
+    [InlineData("""{ "a" : 1 }""", """{ "a" : 1 }""")] // one line: shown as written
+    [InlineData("  [1, 2]  ", "[1, 2]")]
+    [InlineData("{\n  \"a\": 1\n}", """{"a":1}""")]     // several lines: compacted for the grid
+    public void JSON_is_compacted_only_when_it_spans_several_lines(string json, string shown)
+    {
+        var decoded = Decoder.Decode(Encoding.UTF8.GetBytes(json));
+        Assert.Equal(PayloadFormat.Json, decoded.Format);
+        Assert.Equal(shown, decoded.Text);
+    }
 }
 
 /// <summary>Random JSON documents.</summary>

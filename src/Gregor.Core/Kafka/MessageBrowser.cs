@@ -199,13 +199,14 @@ public sealed class MessageBrowser(
             if (result.Offset.Value >= endOffsets[partition] - 1) Done(partition);
 
             scanned++;
-            if (scanned % 20_000 == 0) req.OnProgress?.Invoke(scanned, matched);
             var msg = Map(result, decoder);
-            if (filter is not null && !filter.Matches(msg)) continue;
-
-            // The streaming sink blocks when the reader is slow (back-pressure for UI/websocket).
-            sink(msg);
-            matched++;
+            if (filter is null || filter.Matches(msg))
+            {
+                // The streaming sink blocks when the reader is slow (back-pressure for UI/websocket).
+                sink(msg);
+                matched++;
+            }
+            if (scanned % 20_000 == 0) req.OnProgress?.Invoke(scanned, matched);
         }
         consumer.Unassign();
     }
@@ -234,10 +235,6 @@ public sealed class MessageBrowser(
             p => p,
             p => consumer.QueryWatermarkOffsets(new TopicPartition(req.Topic, p), MetadataTimeout));
 
-        // For "newest", take an even share of the limit from each partition.
-        // (With a filter you may get fewer than Limit matches — the user can then page further back.)
-        var perPartition = Math.Max(1, (int)Math.Ceiling(req.Limit / (double)Math.Max(1, partitionIds.Count)));
-
         Dictionary<int, long>? timestampOffsets = null;
         if (req.StartFrom == StartFrom.Timestamp)
         {
@@ -261,7 +258,7 @@ public sealed class MessageBrowser(
             long start = req.StartFrom switch
             {
                 StartFrom.Oldest => low,
-                StartFrom.Newest => Math.Max(low, high - perPartition),
+                StartFrom.Newest => low, // ReadNewest plans its own windows below the end; only the range is used
                 StartFrom.Offset => Math.Clamp(
                     req.StartOffsets is not null && req.StartOffsets.TryGetValue(p, out var so) ? so : req.Offset ?? low, low, high),
                 // OffsetsForTimes returns -1 (End) when no message is at/after the timestamp.

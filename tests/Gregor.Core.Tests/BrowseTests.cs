@@ -20,7 +20,8 @@ public class BrowseTests
     {
         public override string ToString() =>
             $"\n{Log}\n  request: {Request.StartFrom}, limit {Request.Limit}, max scanned {Request.MaxScanned}, filter {Request.Filter ?? "none"}, "
-            + $"partition {Request.Partition?.ToString() ?? "all"}, offset {Request.Offset}, time {Request.Timestamp:HH:mm:ss}\n  seed {Seed}";
+            + $"partition {Request.Partition?.ToString() ?? "all"}, offset {Request.Offset}, time {Request.Timestamp:HH:mm:ss}, "
+            + $"start offsets {(Request.StartOffsets is { } so ? string.Join(" ", so.Select(x => $"p{x.Key}@{x.Value}")) : "none")}\n  seed {Seed}";
     }
 
     private static Gen<(long Low, long High, IReadOnlyList<FakeRecord> Records)> AnyPartition(int partition) =>
@@ -63,22 +64,33 @@ public class BrowseTests
         from offset in Gen.Frequency((3, Gen.Long[0, 40].Select(o => (long?)o)), (1, Gen.Long[-5, -1].Select(o => (long?)o)), (1, Gen.Const((long?)null)))
         from timestamp in Gen.Frequency((4, Gen.Int[-60, 300].Select(s => (DateTimeOffset?)new DateTimeOffset(T0.AddSeconds(s)))),
             (1, Gen.Const((DateTimeOffset?)null)))
+        // Per-partition start offsets ("Browse unconsumed"), for some partitions; only used when starting from an offset.
+        from startOffsets in Gen.Frequency((3, Gen.Const((Dictionary<int, long>?)null)), (1,
+            Gen.Select(Gen.Bool.Array[log.Partitions.Count], Gen.Long[-5, 40].Array[log.Partitions.Count], (pick, at) =>
+                (Dictionary<int, long>?)Enumerable.Range(0, pick.Length).Where(i => pick[i]).ToDictionary(i => i, i => at[i]))))
         from seed in Gen.Int
         select new Scenario(log, new BrowseRequest
         {
             ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = startFrom, Limit = limit, Filter = filter, MaxScanned = maxScanned,
-            Partition = partition, Offset = offset, Timestamp = timestamp,
+            Partition = partition, Offset = offset, Timestamp = timestamp, StartOffsets = startOffsets,
         }, seed);
 
     // --- Running a browse ---
 
     private sealed record Page(List<KafkaMessage> Messages, BrowseStats Stats);
 
-    private static Page Browse(Scenario s, BrowseRequest request)
+    private static MessageBrowser Browser(FakeKafkaClients clients)
     {
         // "Now" for a time search without a time: a minute after the last message.
         var clock = new FakeTimeProvider(new DateTimeOffset(T0.AddMinutes(10)));
-        var browser = new MessageBrowser(new FakeKafkaClients(s.Log, s.Seed), new PayloadDecoderFactory(new SchemaRegistryClients()), new JsMessageFilterFactory(clock), clock);
+        return new MessageBrowser(clients, new PayloadDecoderFactory(new SchemaRegistryClients()), new JsMessageFilterFactory(clock), clock);
+    }
+
+    private static Page Browse(Scenario s, BrowseRequest request) => Browse(new FakeKafkaClients(s.Log, s.Seed), request, stallAllowed: false);
+
+    private static Page Browse(FakeKafkaClients clients, BrowseRequest request, bool stallAllowed)
+    {
+        var browser = Browser(clients);
         BrowseStats? stats = null;
         var messages = Task.Run(async () =>
         {
@@ -87,6 +99,11 @@ public class BrowseTests
             await foreach (var m in browser.BrowseAsync(request with { OnCompleted = x => stats = x }, timeout.Token)) list.Add(m);
             return list;
         }).GetAwaiter().GetResult();
+        // Offsets can have gaps up to the end, so the message at end-1 may never come: a partition that got there must be
+        // seen as done, not waited on until the stall timeout (15 s on a real broker, every time).
+        if (!stallAllowed)
+            Check(clients.Consumers.All(c => c.MostEmptyPollsInARow < 20),
+                $"The browse waited {clients.Consumers.Max(c => c.MostEmptyPollsInARow)} empty polls for a partition that was done.");
         return new Page(messages, stats ?? throw new InvalidOperationException("The browse finished without reporting its stats."));
     }
 
@@ -100,8 +117,12 @@ public class BrowseTests
         _ => throw new ArgumentException(filter),
     };
 
-    private static IEnumerable<int> SelectedPartitions(Scenario s)
-        => s.Request.Partition is int p ? [p] : s.Log.Partitions.Keys.Order();
+    private static IEnumerable<int> SelectedPartitions(Scenario s) => s.Request switch
+    {
+        { Partition: int p } => [p],
+        { StartFrom: StartFrom.Offset, StartOffsets: { Count: > 0 } starts } => starts.Keys.Order(),
+        _ => s.Log.Partitions.Keys.Order(),
+    };
 
     /// <summary>Where a forward browse (Oldest, Offset, Timestamp) starts in a partition.</summary>
     private static long ForwardStart(Scenario s, int partition)
@@ -111,7 +132,7 @@ public class BrowseTests
         return r.StartFrom switch
         {
             StartFrom.Oldest => low,
-            StartFrom.Offset => Math.Clamp(r.Offset ?? low, low, high),
+            StartFrom.Offset => Math.Clamp(r.StartOffsets is { } starts && starts.TryGetValue(partition, out var so) ? so : r.Offset ?? low, low, high),
             StartFrom.Timestamp => records.FirstOrDefault(x => x.Timestamp >= (r.Timestamp?.UtcDateTime ?? T0.AddMinutes(10)))?.Offset ?? high,
             _ => throw new ArgumentException(r.StartFrom.ToString()),
         };
@@ -155,6 +176,17 @@ public class BrowseTests
             var page = Browse(s, s.Request);
             var records = CheckPage(s, s.Request, page);
             var stoppedByScanLimit = page.Stats.Scanned >= s.Request.MaxScanned;
+
+            // Ranges: every selected partition that has something from the start position on, read from there to the end.
+            var expectedRanges = SelectedPartitions(s)
+                .Select(p => (p, Start: ForwardStart(s, p), s.Log.Partitions[p].High))
+                .Where(x => x.Start < x.High)
+                .ToDictionary(x => x.p, x => (x.Start, End: x.High));
+            Check(page.Stats.Ranges.Count == expectedRanges.Count && expectedRanges.All(x => page.Stats.Ranges.TryGetValue(x.Key, out var r) && r == x.Value),
+                $"Ranges {string.Join(" ", page.Stats.Ranges)}, expected {string.Join(" ", expectedRanges)}.");
+            // Older: something in the log is below where a read partition started.
+            var older = expectedRanges.Any(x => x.Value.Start > s.Log.Partitions[x.Key].Low);
+            Check(page.Stats.HasOlder == older, $"HasOlder is {page.Stats.HasOlder}, expected {older}.");
 
             foreach (var p in SelectedPartitions(s))
             {
@@ -262,4 +294,166 @@ public class BrowseTests
         var (shown, _) = LoadAllPages(log, limit: 5, filter: "value.n < 2", maxScanned: 3);
         Assert.Equal([9L], shown.Select(r => r.Offset));
     }
+
+    // --- Reading no more than needed ---
+
+    private static FakeLog Big(int partitions, int count, Func<long, int> n)
+        => Log([.. Enumerable.Range(0, partitions).Select(_ => (0L, (long)count, Enumerable.Range(0, count).Select(o => ((long)o, o, n(o))).ToArray()))]);
+
+    private static BrowseRequest Newest(FakeLog log, int limit, string? filter = null)
+        => new() { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Newest, Limit = limit, Filter = filter };
+
+    [Fact]
+    public void Newest_reads_an_even_share_of_the_limit_from_each_partition()
+    {
+        // 10 from 3 partitions: the first window takes 4 from each, and nothing more is read.
+        var log = Big(3, 1_000, _ => 0);
+        var page = Browse(new FakeKafkaClients(log, 1), Newest(log, 10), stallAllowed: false);
+        Assert.Equal(10, page.Messages.Count);
+        Assert.Equal(12, page.Stats.Scanned);
+    }
+
+    [Fact]
+    public void Newest_widens_its_window_by_four_until_it_has_enough()
+    {
+        // Two matches, at offsets 950 and 900: windows of 2, 8, 32 and 128 below the end find both, so 170 are read
+        // rather than the whole topic.
+        var log = Big(1, 1_000, o => o is 950 or 900 ? 0 : 5);
+        var page = Browse(new FakeKafkaClients(log, 1), Newest(log, 2, "value.n < 2"), stallAllowed: false);
+        Assert.Equal([900L, 950L], page.Messages.Select(m => m.Offset).Order());
+        Assert.Equal(170, page.Stats.Scanned);
+        Assert.Equal(830, page.Stats.Ranges[0].Start);
+    }
+
+    [Fact]
+    public void A_broker_that_stops_answering_ends_the_browse_after_the_stall_timeout()
+    {
+        // Nothing for 15 s (60 polls of 250 ms): stop with what there is instead of waiting forever.
+        var log = Big(1, 5, _ => 0);
+        var clients = new FakeKafkaClients(log, 1) { Silent = true };
+        var page = Browse(clients, new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest }, stallAllowed: true);
+        Assert.Empty(page.Messages);
+        Assert.Equal(60, clients.Consumers.Single().Polls);
+    }
+
+    [Fact]
+    public void Progress_is_reported_every_20000_messages_with_the_matches_so_far()
+    {
+        var log = Big(1, 40_000, o => (int)(o % 3));
+        var progress = new List<(int Scanned, int Matched)>();
+        var request = new BrowseRequest
+        {
+            ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest, Limit = 100_000, Filter = "value.n < 2",
+            OnProgress = (scanned, matched) => progress.Add((scanned, matched)),
+        };
+        Browse(new FakeKafkaClients(log, 1), request, stallAllowed: false);
+        // One partition is read in order, so after N messages the matches are those among offsets 0..N-1.
+        Assert.Equal([(20_000, 13_334), (40_000, 26_667)], progress);
+    }
+
+    // --- Errors and stopping early ---
+
+    [Fact]
+    public async Task A_read_error_reaches_the_caller()
+    {
+        var log = Big(1, 5, _ => 0);
+        var browser = Browser(new FakeKafkaClients(log, 1));
+        var request = new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest, Partition = 7 };
+        var error = await Assert.ThrowsAsync<Confluent.Kafka.KafkaException>(async () =>
+        {
+            await foreach (var _ in browser.BrowseAsync(request, TestContext.Current.CancellationToken)) { }
+        });
+        Assert.Equal(Confluent.Kafka.ErrorCode.UnknownTopicOrPart, error.Error.Code);
+    }
+
+    [Fact]
+    public async Task Stopping_early_stops_the_reading_thread_and_releases_the_consumer()
+    {
+        // More messages than the 1,000 buffered: a reader left running would block on the full buffer forever.
+        var log = Big(1, 5_000, _ => 0);
+        var clients = new FakeKafkaClients(log, 1);
+        var request = new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest, Limit = 5_000 };
+        await foreach (var _ in Browser(clients).BrowseAsync(request, TestContext.Current.CancellationToken)) break;
+        await clients.Consumers.Single().Disposed.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task Cancelling_stops_even_with_messages_still_buffered()
+    {
+        var log = Big(1, 5_000, _ => 0);
+        var clients = new FakeKafkaClients(log, 1);
+        var request = new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest, Limit = 5_000 };
+        using var cts = new CancellationTokenSource();
+        var messages = Browser(clients).BrowseAsync(request, cts.Token).GetAsyncEnumerator(TestContext.Current.CancellationToken);
+        try
+        {
+            Assert.True(await messages.MoveNextAsync());
+            // A third message was fetched, so the second one is waiting in the buffer.
+            Assert.True(SpinWait.SpinUntil(() => clients.Consumers.Count == 1 && clients.Consumers[0].Served >= 3, TimeSpan.FromSeconds(10)));
+            cts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await messages.MoveNextAsync());
+        }
+        finally { await messages.DisposeAsync(); }
+    }
+
+    // --- What a message keeps ---
+
+    private static readonly Gen<byte[]?> AnyBytes = Gen.OneOf(
+        Gen.Const((byte[]?)null),
+        Gen.Const((byte[]?)[]),
+        TestSupport.Unicode(1, 20, loneSurrogates: false).Select(t => (byte[]?)System.Text.Encoding.UTF8.GetBytes(t)),
+        Gen.OneOf(Gen.Const("""{"a":1,"b":[true,null]}"""), Gen.Const("""{ "a" : 1 }"""), Gen.Const("[1, 2]"), Gen.Const("""{"a":"\u00e9"}"""))
+            .Select(t => (byte[]?)System.Text.Encoding.UTF8.GetBytes(t)),
+        Gen.Byte.Array[1, 12].Select(b => (byte[]?)[0xFF, .. b]),                      // not UTF-8
+        Gen.Int[1_000, 3_000].Select(n => (byte[]?)System.Text.Encoding.UTF8.GetBytes(new string('x', n)))); // long text
+
+    private static readonly Gen<(string Key, byte[]? Value)[]> AnyHeaders = Gen.Select(
+        Gen.OneOf(Gen.Const("a"), Gen.Const("b"), Gen.Const("c")),
+        Gen.OneOf(
+            Gen.Const((byte[]?)null),
+            TestSupport.Unicode(0, 8, loneSurrogates: false).Select(t => (byte[]?)System.Text.Encoding.UTF8.GetBytes(t)),
+            Gen.Byte.Array[1, 6].Select(b => (byte[]?)[0xC3, .. b, 0xFF]))).Array[0, 4];
+
+    private static bool SameBytes(byte[]? a, byte[]? b) => (a ?? []).AsSpan().SequenceEqual(b ?? []);
+
+    [Fact]
+    public void A_message_keeps_its_original_bytes_only_when_its_text_does_not_have_them()
+        => Gen.Select(AnyBytes, AnyBytes, AnyHeaders).Array[1, 8].Sample(contents =>
+        {
+            var records = contents.Select((c, i) => new FakeRecord(0, i, T0, 0)
+            {
+                Content = new Confluent.Kafka.Message<byte[], byte[]>
+                {
+                    Key = c.Item1!, Value = c.Item2!,
+                    Headers = [.. c.Item3.Select(h => new Confluent.Kafka.Header(h.Key, h.Value))],
+                },
+            }).ToList();
+            var log = new FakeLog("orders", new Dictionary<int, (long, long, IReadOnlyList<FakeRecord>)> { [0] = (0, records.Count, records) });
+            var page = Browse(new FakeKafkaClients(log, 1), new BrowseRequest { ClusterId = Guid.Empty, Topic = log.Topic, StartFrom = StartFrom.Oldest }, stallAllowed: false);
+            Assert.Equal(contents.Length, page.Messages.Count);
+
+            foreach (var m in page.Messages)
+            {
+                var (key, value, headers) = contents[m.Offset];
+                Assert.Equal((key?.Length ?? 0) + (value?.Length ?? 0), m.SizeBytes);
+                foreach (var (payload, raw, original) in new[] { (m.Key, m.RawKey, key), (m.Value, m.RawValue, value) })
+                {
+                    // The text is the bytes exactly: keeping them too would only cost memory.
+                    var textIsExact = payload.Format is PayloadFormat.Json or PayloadFormat.Text && SameBytes(System.Text.Encoding.UTF8.GetBytes(payload.Text), original);
+                    Assert.Equal(original is { Length: > 0 } && !textIsExact, raw is not null);
+                    Assert.True(SameBytes(raw ?? System.Text.Encoding.UTF8.GetBytes(payload.Text), original), $"{payload.Format} {payload.Text} doesn't give back the bytes");
+                }
+
+                // Headers: kept as sent only when the dictionary can't show them (a repeated key, a missing or non-UTF-8 value).
+                var headersAreExact = headers.Select(h => h.Key).Distinct().Count() == headers.Length
+                    && headers.All(h => h.Value is not null && System.Text.Unicode.Utf8.IsValid(h.Value));
+                Assert.Equal(!headersAreExact, m.RawHeaders is not null);
+                if (m.RawHeaders is { } rawHeaders)
+                    Assert.True(rawHeaders.Count == headers.Length && rawHeaders.Zip(headers).All(x => x.First.Key == x.Second.Key
+                        && (x.First.Value is null ? x.Second.Value is null : SameBytes(x.First.Value, x.Second.Value) && x.Second.Value is not null)),
+                        "the headers as sent");
+                else
+                    Assert.Equal(headers.ToDictionary(h => h.Key, h => System.Text.Encoding.UTF8.GetString(h.Value!)), m.Headers);
+            }
+        }, iter: 300, threads: 1);
 }

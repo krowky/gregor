@@ -33,8 +33,10 @@ CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` a
 generated input: random bytes, plausible Protobuf field soup, and valid Protobuf / Avro messages with bytes flipped,
 inserted or cut off. It checks that decoding never throws or blows up memory, that valid UTF-8 and JSON are always
 recognised, and that valid messages (and edited Avro values) decode to exactly what was encoded. Avro values Gregor
-shows (logical types, NaN and infinities included) must encode back to the same bytes. The Schema Registry is faked
-with NSubstitute.
+shows (logical types, NaN and infinities included) must encode back to the same bytes, and an edit that doesn't fit
+the schema must be refused with an error that names the field. Every Protobuf field kind (64-bit integers past 2^53,
+NaN, maps with repeated or missing keys, timestamps under any culture) is checked against what proto3 JSON would show.
+The Schema Registry is faked with NSubstitute.
 
 Browsing and resets are tested the same way, without a broker:
 
@@ -42,8 +44,13 @@ Browsing and resets are tested the same way, without a broker:
   watermark), a low watermark above 0, out-of-order timestamps, and a consumer that behaves like librdkafka at its least
   convenient (partitions served in random order, empty polls, missing end-of-partition events, unknown position until
   the first fetch, a message after pause, pause state surviving a new assignment). Forward browses must return the
-  first matches from the start position; "Load older" pages must never repeat or skip a match, must go backwards, and
-  must be full unless nothing older is left or the scan limit stopped them.
+  first matches from the start position (also per-partition start offsets, as "Browse unconsumed" uses) and report the
+  right ranges and whether anything older is left; "Load older" pages must never repeat or skip a match, must go
+  backwards, and must be full unless nothing older is left or the scan limit stopped them. No browse may wait for the
+  stall timeout when a partition is done. Facts pin down how much is read (Newest reads an even share of the limit per
+  partition, then windows growing by 4), the stall safety net (a silent broker stops after 15 s of empty polls), errors
+  reaching the caller, that stopping early or cancelling stops the reading thread even with messages buffered, and that
+  a message keeps its raw bytes and headers exactly when its text and header dictionary can't give them back.
 - `FilterTests`: random JavaScript filters over random messages agree with a small reference evaluator (a runtime error
   is "no match"); validation and compilation agree on any input and never run the expression; the per-message time
   and memory limits stop a runaway filter (with the browse reporting where) but never trip on ordinary ones. The time
@@ -56,6 +63,8 @@ Browsing and resets are tested the same way, without a broker:
   working.
 - `ResetTargetsTests` checks where a reset moves a group: inside the log, what the strategy says (exact arithmetic, no
   overflow), and Undo puts back exactly the previous offset.
+- `ModelTests` pins the numbers the screens show: a group's lag, next offset and progress, a reset preview's lag
+  before and after, and how payloads are pretty-printed and previewed.
 
 - A failure prints a seed. Reproduce it with `CsCheck_Seed=<seed> dotnet test --project tests/Gregor.Core.Tests`.
 - Property tests fix their iteration count; for a longer hunt, raise `iter:` locally (or use `time:` seconds).
@@ -102,6 +111,26 @@ sequence of steps it found and a seed.
   test instead of depending on where it gets rethrown.
 - Time comes from `FakeTimeProvider`, so debounces run when the test advances the clock, not on a real timer.
 - A fixed bug gets a regression `[Fact]` with the shortest sequence that found it.
+
+### Mutation testing
+
+[Stryker.NET](https://stryker-mutator.io/docs/stryker-net/introduction/) changes Core's code one small edit at a time
+(`>` to `>=`, a removed call, `Any` to `All`) and runs the tests against each change; a change no test notices points at
+code the tests don't really check. It takes about an hour, so it is run by hand now and then, not in CI:
+
+```bash
+dotnet tool restore
+cd tests/Gregor.Core.Tests
+CsCheck_Threads=1 DOTNET_GCHeapHardLimit=0x100000000 dotnet dotnet-stryker --test-runner mtp --project Gregor.Core.csproj \
+  --test-project Gregor.Core.Tests.csproj --test-project ../Gregor.Desktop.Tests/Gregor.Desktop.Tests.csproj \
+  --reporter Html --reporter Progress --concurrency 2
+```
+
+The report lands in `tests/Gregor.Core.Tests/StrykerOutput/` (ignored by git). The two variables keep memory in check:
+a mutant can turn a bounded loop into an unbounded one, and with several test hosts running CsCheck on every core the
+kernel otherwise kills them. Many survivors are equivalent (a check another one already covers, the order of
+equal-cost work, exception message wording); read them as hints and write a test only where the behaviour matters.
+Code only reachable with a broker (`ClusterService`, `KafkaClientFactory`) shows as uncovered: E2E covers it.
 
 **Testability rule:** time comes from `TimeProvider` through DI (`TimeProvider.System` is registered in
 `AddGregorCore`), never `DateTime.Now`/`DateTimeOffset.UtcNow` or `Task.Delay` without a `TimeProvider`. Kafka clients

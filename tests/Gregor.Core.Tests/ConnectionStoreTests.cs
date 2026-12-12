@@ -265,7 +265,7 @@ public class ConnectionStoreTests
     private static readonly Gen<byte[]> Damaged = Gen.OneOf(
         Gen.Int[1, ValidFile.Length - 2].Select(n => Encoding.UTF8.GetBytes(ValidFile[..n])), // cut off while being written by hand
         Gen.Byte.Array[1, 40].Where(b => b[0] is not ((byte)'[' or (byte)' ' or (byte)'\n')),
-        Gen.OneOf(Gen.Const("{}"), Gen.Const("[null]"), Gen.Const("null"), Gen.Const("\"text\""), Gen.Const("[1, 2]"),
+        Gen.OneOf(Gen.Const("{}"), Gen.Const("[null]"), Gen.Const(ValidFile.Replace("}\n]", "}, null\n]")), Gen.Const("null"), Gen.Const("\"text\""), Gen.Const("[1, 2]"),
                 Gen.Const("""[{ "Name": "no servers" }]"""),
                 Gen.Const("""[{ "Id": "not-a-guid", "Name": "a", "BootstrapServers": "b" }]"""),
                 Gen.Const("""[{ "Name": "a", "BootstrapServers": "b", "SecurityProtocol": "Carrier pigeon" }]"""),
@@ -310,5 +310,44 @@ public class ConnectionStoreTests
         var again = Assert.Single(await s.NewStore().GetAllAsync(ct));
         Assert.Equal(first.Id, again.Id);
         Assert.NotNull(await s.Store.GetAsync(first.Id, ct));
+    }
+
+    [Fact]
+    public async Task A_missing_config_folder_is_created_on_the_first_save()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("gregor-store-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "not", "yet", "connections.json");
+            var store = new JsonFileConnectionStore(new FilePermissionSecretProtector(), new FakeTimeProvider(), path);
+            Assert.Empty(await store.GetAllAsync(ct));
+            await store.SaveAsync(Conn(0, "pw"), ct);
+            Assert.Equal([Conn(0, "pw")], await store.GetAllAsync(ct));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task A_save_interrupted_earlier_does_not_block_saving()
+    {
+        // A crash while writing leaves connections.json.tmp behind.
+        var ct = TestContext.Current.CancellationToken;
+        using var s = new Scenario(keychain: false);
+        await File.WriteAllTextAsync(s.Path + ".tmp", "[{ \"Name\": \"half wri", ct);
+        await s.Store.SaveAsync(Conn(0, "pw"), ct);
+        Assert.Equal([Conn(0, "pw")], await s.NewStore().GetAllAsync(ct));
+        Assert.False(File.Exists(s.Path + ".tmp"));
+    }
+
+    [Fact]
+    public async Task Asking_for_a_connection_that_is_not_there_gives_null()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var s = new Scenario(keychain: false);
+        Assert.Null(await s.Store.GetAsync(Ids[0], ct));
+        await s.Store.SaveAsync(Conn(1, null), ct);
+        Assert.Null(await s.Store.GetAsync(Ids[0], ct));
+        Assert.Equal(Conn(1, null), await s.Store.GetAsync(Ids[1], ct));
     }
 }
