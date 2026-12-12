@@ -124,6 +124,19 @@ public class AvroTests
     public void A_decimal_that_fits_the_precision_is_kept(string dec)
         => AssertLogicalForms("\"2026-12-12T10:00:00.000Z\"", "\"2026-12-12\"", dec, dec == "-0" ? "0.00" : dec);
 
+    [Theory]
+    [InlineData("12.30")]
+    [InlineData("-0.05")]
+    [InlineData("12345678.99")]
+    public void Decimals_are_shown_with_a_point_whatever_the_system_culture(string dec)
+    {
+        // Czech writes 12,30; what is shown has to encode back, so it is never the culture's own form.
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("cs-CZ");
+        try { AssertLogicalForms("\"2026-12-12T10:00:00.000Z\"", "\"2026-12-12\"", $"\"{dec}\"", dec); }
+        finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
+    }
+
     private static void AssertLogicalForms(string ts, string date, string dec, string canonicalDec)
     {
         const string schema = """

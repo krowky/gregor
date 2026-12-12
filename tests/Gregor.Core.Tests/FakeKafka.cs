@@ -162,7 +162,7 @@ internal sealed class FakeConsumer(FakeLog log, int seed, bool silent) : IConsum
         _oneMoreAfterPause.Remove(partition);
         var (_, high, records) = log.Partitions[partition];
         var position = _positions[partition];
-        var next = records.FirstOrDefault(r => r.Offset >= position);
+        var next = FirstAtOrAfter(partition, position);
         _fetched.Add(partition);
 
         if (next is null)
@@ -200,9 +200,26 @@ internal sealed class FakeConsumer(FakeLog log, int seed, bool silent) : IConsum
 
     private bool HasSomethingFor(int partition)
     {
-        var (_, high, records) = log.Partitions[partition];
+        var high = log.Partitions[partition].High;
         var position = _positions[partition];
-        return records.Any(r => r.Offset >= position) || position < high || !_eofSent.Contains(partition);
+        return FirstAtOrAfter(partition, position) is not null || position < high || !_eofSent.Contains(partition);
+    }
+
+    // Each partition's records by offset, for a binary search: scanning them on every poll made reading a 40,000-message
+    // partition quadratic (slow enough to time out on a busy machine).
+    private readonly Dictionary<int, FakeRecord[]> _byOffset = [];
+
+    private FakeRecord? FirstAtOrAfter(int partition, long offset)
+    {
+        if (!_byOffset.TryGetValue(partition, out var records))
+            _byOffset[partition] = records = [.. log.Partitions[partition].Records.OrderBy(r => r.Offset)];
+        int lo = 0, hi = records.Length;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (records[mid].Offset < offset) lo = mid + 1; else hi = mid;
+        }
+        return lo < records.Length ? records[lo] : null;
     }
 
     public Offset Position(TopicPartition partition)

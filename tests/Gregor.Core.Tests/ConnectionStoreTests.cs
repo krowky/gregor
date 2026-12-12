@@ -256,11 +256,12 @@ public class ConnectionStoreTests
 
     // --- Damaged files ---
 
+    // "\n" whatever the checkout's line endings (Windows checks out CRLF), so the Replace calls below damage it.
     private static readonly string ValidFile = """
         [
           { "Id": "00000001-0000-0000-0000-000000000000", "Name": "local", "BootstrapServers": "localhost:9092", "SecurityProtocol": "Plaintext" }
         ]
-        """;
+        """.ReplaceLineEndings("\n");
 
     private static readonly Gen<byte[]> Damaged = Gen.OneOf(
         Gen.Int[1, ValidFile.Length - 2].Select(n => Encoding.UTF8.GetBytes(ValidFile[..n])), // cut off while being written by hand

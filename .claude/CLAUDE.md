@@ -74,7 +74,9 @@ from `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj`.
 
 ## Status and backlog
 
-- Not yet verified on real Windows or macOS hardware (built on Linux; the Linux build was run end to end).
+- Core and Desktop tests pass on Windows (Czech locale, checked 2026-12-12); the app itself not yet run on real Windows
+  or macOS hardware (built on Linux; the Linux build was run end to end). Mind the culture: format and parse with
+  `CultureInfo.InvariantCulture`.
 - Web UI planned in **React** (Vite, TypeScript, TanStack Query/Virtual, Monaco) on top of `Gregor.Api`, but only
   after the owner has used the desktop app for a while. `Gregor.Api` needs auth and per-cluster permissions before it's
   exposed beyond localhost.
