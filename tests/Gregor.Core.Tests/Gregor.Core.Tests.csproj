@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Fast unit and property tests for Core (no broker needed): dotnet test tests/Gregor.Core.Tests -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Gregor.Core\Gregor.Core.csproj" />
+    <PackageReference Include="xunit.v3" Version="4.0.4" />
+    <PackageReference Include="CsCheck" Version="5.0.2" />
+    <PackageReference Include="NSubstitute" Version="6.2.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="CsCheck" />
+  </ItemGroup>
+</Project>

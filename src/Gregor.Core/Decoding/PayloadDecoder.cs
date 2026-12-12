@@ -4,7 +4,6 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using Avro.Generic;
-using Avro.IO;
 using Confluent.SchemaRegistry;
 
 namespace Gregor.Core.Decoding;
@@ -23,7 +22,19 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
     // Parsed schemas are immutable and shared across decoders/sessions.
     private static readonly ConcurrentDictionary<(ISchemaRegistryClient, int), Lazy<RegisteredSchema>> SchemaCache = new();
 
+    private static readonly JsonReaderOptions JsonOptions = new() { CommentHandling = JsonCommentHandling.Skip };
+
+    /// <summary>Never throws: payloads come from topics we don't control, so anything unexpected falls back to hex.</summary>
     public DecodedPayload Decode(ReadOnlySpan<byte> bytes)
+    {
+        try { return DecodeCore(bytes); }
+        catch (Exception ex)
+        {
+            return new DecodedPayload(PayloadFormat.Binary, $"<decode failed: {ex.Message}> {ToHex(bytes)}");
+        }
+    }
+
+    private DecodedPayload DecodeCore(ReadOnlySpan<byte> bytes)
     {
         if (bytes.IsEmpty) return new DecodedPayload(PayloadFormat.Empty, "");
 
@@ -46,7 +57,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
     private static DecodedPayload DecodePlain(ReadOnlySpan<byte> bytes, PayloadFormat jsonFormat = PayloadFormat.Json, int? schemaId = null)
     {
         string text;
-        try { text = StrictUtf8.GetString(bytes.Length > MaxDisplayBytes ? bytes[..MaxDisplayBytes] : bytes); }
+        try { text = StrictUtf8.GetString(bytes[..Utf8Cut(bytes, MaxDisplayBytes)]); }
         catch (DecoderFallbackException) { return new DecodedPayload(PayloadFormat.Binary, ToHex(bytes), schemaId); }
 
         var trimmed = text.AsSpan().Trim();
@@ -63,16 +74,30 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
         return new DecodedPayload(PayloadFormat.Text, text, schemaId);
     }
 
+    /// <summary>
+    /// Length to cut at so that at most <paramref name="max"/> bytes are kept without splitting a UTF-8 character
+    /// (a split character would make valid text look like binary).
+    /// </summary>
+    internal static int Utf8Cut(ReadOnlySpan<byte> bytes, int max)
+    {
+        if (bytes.Length <= max) return bytes.Length;
+        var cut = max;
+        // Back off over continuation bytes (10xxxxxx) to the start of the character, at most 3 bytes.
+        while (cut > max - 3 && cut > 0 && (bytes[cut] & 0xC0) == 0x80) cut--;
+        return cut;
+    }
+
     private static bool IsValidJson(string text)
     {
-        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(text), new JsonReaderOptions { CommentHandling = JsonCommentHandling.Skip });
+        var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(text), JsonOptions);
         try { while (reader.Read()) { } return reader.BytesConsumed > 0; }
         catch (JsonException) { return false; }
     }
 
     private static string Compact(string json)
     {
-        using var doc = JsonDocument.Parse(json);
+        // Same options as IsValidJson, so anything it accepted (e.g. comments) parses here too.
+        using var doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip });
         return JsonSerializer.Serialize(doc.RootElement);
     }
 
@@ -98,7 +123,7 @@ public sealed class PayloadDecoder(ISchemaRegistryClient? registry = null) : IPa
                 case SchemaType.Avro:
                     using (var ms = new MemoryStream(body.ToArray()))
                     {
-                        var datum = schema.AvroReader!.Read(null!, new BinaryDecoder(ms));
+                        var datum = schema.AvroReader!.Read(null!, new BoundedAvroDecoder(ms));
                         return new DecodedPayload(PayloadFormat.Avro, AvroJson.Write(datum, indented: false), schemaId);
                     }
                 case SchemaType.Json:

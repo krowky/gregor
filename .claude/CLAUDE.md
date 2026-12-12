@@ -9,6 +9,7 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 - `src/Gregor.Core`: all Kafka logic (browse, filter, decode, produce, groups, reset offsets, secrets). No UI, no HTTP.
 - `src/Gregor.Desktop`: Avalonia MVVM app (CommunityToolkit.Mvvm). Assembly name `Gregor`, so resources are `avares://Gregor/...`.
 - `src/Gregor.Api`: ASP.NET Core REST + SignalR over the same Core, for a future web UI. No auth yet.
+- `tests/Gregor.Core.Tests`: fast unit and property (fuzz-style) tests for Core, no broker needed (xUnit v3, CsCheck).
 - `tests/Gregor.E2E`: end-to-end checks against the docker-compose cluster. Reseeds its own data.
 - `tests/Gregor.Screenshots`: renders every screen headlessly into `./screenshots`, and drives some flows and keys.
 
@@ -28,11 +29,14 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 ```bash
 docker compose up -d            # Kafka :9092 + Schema Registry :8081 (in a cloud sandbox, start dockerd first)
 dotnet build
+dotnet test --project tests/Gregor.Core.Tests  # unit + property tests, no broker (about 10 s)
 dotnet run --project tests/Gregor.E2E          # expect "N passed, 0 failed" (about 50)
 dotnet run --project tests/Gregor.Screenshots  # then look at the PNGs for UI changes
 ```
 
-- Run E2E after any Core change. For UI changes, regenerate screenshots and actually look at them: column clipping,
+- Payload bytes come from topics we don't control: decoding must never throw, recurse without a bound, or allocate
+  from a length/count in the payload without checking it against the bytes left. `Gregor.Core.Tests` fuzzes this.
+- Run Core tests and E2E after any Core change. For UI changes, regenerate screenshots and actually look at them: column clipping,
   fonts and overlays have all been caught that way.
 - Large-topic behaviour was tested with 1M messages (6 partitions, ~600 B JSON). Re-check performance-sensitive changes
   the same way.
