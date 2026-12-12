@@ -12,7 +12,7 @@ using (var seed = System.Diagnostics.Process.Start(new System.Diagnostics.Proces
 }
 
 var path = Path.Combine(Path.GetTempPath(), "gregor-e2e.json"); File.Delete(path);
-var sp = new ServiceCollection().AddSingleton<IClusterConnectionStore>(new JsonFileConnectionStore(path)).AddGregorCore().BuildServiceProvider();
+var sp = new ServiceCollection().AddSingleton<IClusterConnectionStore>(new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), TimeProvider.System, path)).AddGregorCore().BuildServiceProvider();
 var store = sp.GetRequiredService<IClusterConnectionStore>();
 var clusters = sp.GetRequiredService<IClusterService>();
 var browser = sp.GetRequiredService<IMessageBrowser>();
@@ -274,16 +274,26 @@ using (var active = new Confluent.Kafka.ConsumerBuilder<byte[], byte[]>(new Conf
 if (Environment.GetEnvironmentVariable("GREGOR_TEST_KEYRING") == "1")
 {
     var kcPath = Path.Combine(Path.GetTempPath(), $"gregor-kc-{Guid.NewGuid():N}.json");
-    var kcStore = new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), kcPath);
+    var kcStore = new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), TimeProvider.System, kcPath);
     var secretConn = new ClusterConnection { Name = "secure", BootstrapServers = "x:9092", SecurityProtocol = SecurityProtocolKind.SaslSsl, SaslMechanism = SaslMechanismKind.ScramSha512, SaslUsername = "u", SaslPassword = "s3cr3t-🔑" };
     await kcStore.SaveAsync(secretConn);
     var fileText = File.ReadAllText(kcPath);
-    var readBack = await new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), kcPath).GetAsync(secretConn.Id);
+    var readBack = await new JsonFileConnectionStore(Gregor.Core.Storage.SecretProtector.ForCurrentPlatform(), TimeProvider.System, kcPath).GetAsync(secretConn.Id);
     Check("keychain: password not in file, read back intact", !fileText.Contains("s3cr3t") && fileText.Contains("secret-service:") && readBack?.SaslPassword == "s3cr3t-🔑", fileText.Split('\n').FirstOrDefault(l => l.Contains("SaslPassword"))?.Trim());
     await kcStore.DeleteAsync(secretConn.Id);
-    Check("keychain: deleting the connection removes the secret", !Gregor.Core.Storage.SecretToolProbe.Has($"{secretConn.Id}/sasl"));
+    Check("keychain: deleting the connection removes the secret", !SecretServiceHas($"{secretConn.Id}/sasl"));
 }
 
 try { await clusters.GetTopicsAsync(Guid.NewGuid()); Check("unknown cluster throws", false); } catch (KeyNotFoundException) { Check("unknown cluster → KeyNotFound", true); }
 
 Console.WriteLine($"\n{pass} passed, {fail} failed");
+
+// Whether the Linux Secret Service holds a Gregor secret for this key.
+static bool SecretServiceHas(string key)
+{
+    var psi = new System.Diagnostics.ProcessStartInfo("secret-tool", ["lookup", "service", "gregor", "account", key]) { RedirectStandardOutput = true };
+    using var p = System.Diagnostics.Process.Start(psi)!;
+    var output = p.StandardOutput.ReadToEnd();
+    p.WaitForExit();
+    return p.ExitCode == 0 && output.Length > 0;
+}

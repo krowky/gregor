@@ -53,7 +53,9 @@ Each download includes a short *Read me first.txt*.
 2. Pick a topic on the left: the newest messages load right away.
 3. Press **F1** to see all keyboard shortcuts.
 
-Connections are stored in your user settings folder; passwords go to your OS keychain where one is available. Every
+Connections are stored in your user settings folder; passwords go to your OS keychain where one is available. If
+`connections.json` can't be read (for example after editing it by hand), Gregor starts with no connections and keeps the
+file next to it as `connections.json.unreadable-<time>`, so nothing is lost. Every
 offset reset is recorded in `reset-audit.log` in the same folder.
 
 ## License

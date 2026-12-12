@@ -19,7 +19,8 @@ public static class ServiceCollectionExtensions
         // Task.Delay directly, so time-dependent behaviour (debounces, "now" defaults) can be tested with a fake clock.
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ISecretProtector>(_ => SecretProtector.ForCurrentPlatform());
-        services.TryAddSingleton<IClusterConnectionStore>(sp => new JsonFileConnectionStore(sp.GetRequiredService<ISecretProtector>()));
+        services.TryAddSingleton<IClusterConnectionStore>(sp => new JsonFileConnectionStore(
+            sp.GetRequiredService<ISecretProtector>(), sp.GetRequiredService<TimeProvider>(), Path.Combine(GregorPaths.ConfigDir, "connections.json")));
         services.TryAddSingleton<IKafkaClientFactory, KafkaClientFactory>();
         services.TryAddSingleton<ISchemaRegistryClients, SchemaRegistryClients>();
         services.TryAddSingleton<IPayloadDecoderFactory, PayloadDecoderFactory>();
