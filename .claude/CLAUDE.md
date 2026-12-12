@@ -50,8 +50,14 @@ dotnet run --project tests/Gregor.Screenshots  # then look at the PNGs for UI ch
 ## Releases
 
 The owner publishes releases by running the **Release** workflow (`.github/workflows/release.yml`) from the Actions
-tab. Prepare a release by bumping `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj` and adding
-`docs/release-notes/vX.Y.Z.md`; the owner runs the workflow. The current version is 0.2.1.
+tab. The workflow uses `docs/release-notes/vX.Y.Z.md` from the commit it builds, and the packages take their version
+from `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj`.
+
+- Only prepare a release when the owner asks for one. Then bump `<Version>` and write `docs/release-notes/vX.Y.Z.md`
+  covering everything user-visible since the last *published* release; the owner runs the workflow.
+- Don't bump the version or write release notes as part of other changes: notes written early go stale as more lands.
+- `<Version>` may be ahead of the last published release. Check what is actually published with
+  `gh api repos/krowky/gregor/releases --jq '.[].tag_name'` rather than trusting the version number.
 
 ## Status and backlog
 
