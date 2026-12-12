@@ -3,8 +3,8 @@ using Confluent.Kafka;
 
 namespace Gregor.Core.Kafka;
 
-/// <summary>Produces UTF-8 key/value messages. Creates a producer per call — fine for a UI tool; pool it if you add bulk replay.</summary>
-public sealed class MessageProducer(IKafkaClientFactory factory, Decoding.PayloadDecoderFactory decoders) : IMessageProducer
+/// <summary>Produces messages: UTF-8 text, JSON encoded for a registry schema, or exact bytes. Creates a producer per call — fine for a UI tool; pool it if you add bulk replay.</summary>
+public sealed class MessageProducer(IKafkaClientFactory factory, IPayloadDecoderFactory decoders) : IMessageProducer
 {
     public async Task<ProduceResult> ProduceAsync(ProduceRequest request, CancellationToken ct = default)
     {
@@ -15,12 +15,15 @@ public sealed class MessageProducer(IKafkaClientFactory factory, Decoding.Payloa
         {
             Key = request.RawKey ?? (request.Key is null ? null! : Encoding.UTF8.GetBytes(request.Key)),
             Value = request.RawValue
-                ?? (request.ValueSchemaId is int id && request.Value is not null ? decoders.CreateDecoder(conn).EncodeForSchema(id, request.Value) : null)
+                ?? (request.ValueSchemaId is int id && request.Value is not null ? decoders.Create(conn).EncodeForSchema(id, request.Value) : null)
                 ?? (request.Value is null ? null! : Encoding.UTF8.GetBytes(request.Value)),
             Headers = new Headers(),
         };
-        foreach (var (k, v) in request.Headers ?? new Dictionary<string, string>())
-            message.Headers.Add(k, Encoding.UTF8.GetBytes(v));
+        if (request.RawHeaders is { } raw)
+            foreach (var h in raw) message.Headers.Add(h.Key, h.Value);
+        else
+            foreach (var (k, v) in request.Headers ?? new Dictionary<string, string>())
+                message.Headers.Add(k, Encoding.UTF8.GetBytes(v));
 
         var result = request.Partition is int p
             ? await producer.ProduceAsync(new TopicPartition(request.Topic, p), message, ct)

@@ -139,3 +139,76 @@ public class AvroTests
         Assert.Contains(decoded.Format, new[] { PayloadFormat.Avro, PayloadFormat.SchemaRegistry });
     }
 }
+
+/// <summary>
+/// Avro logical types (decimal, uuid, date, timestamps), floats (NaN and infinities included) and fixed: what Gregor shows
+/// must encode back to the same bytes, so an edit changes only what was edited.
+/// </summary>
+public class AvroLogicalTypeTests
+{
+    private const string Schema = """
+        {"type":"record","name":"Txn","fields":[
+          {"name":"amount","type":{"type":"bytes","logicalType":"decimal","precision":12,"scale":2}},
+          {"name":"id","type":{"type":"string","logicalType":"uuid"}},
+          {"name":"day","type":{"type":"int","logicalType":"date"}},
+          {"name":"at","type":{"type":"long","logicalType":"timestamp-millis"}},
+          {"name":"atMicros","type":{"type":"long","logicalType":"timestamp-micros"}},
+          {"name":"ratio","type":"float"},
+          {"name":"score","type":"double"},
+          {"name":"hash","type":{"type":"fixed","name":"Hash","size":4}},
+          {"name":"maybe","type":["null",{"type":"long","logicalType":"timestamp-millis"}]}
+        ]}
+        """;
+
+    private static readonly Avro.RecordSchema Parsed = (Avro.RecordSchema)Avro.Schema.Parse(Schema);
+    private static readonly PayloadDecoder Decoder = new(TestSupport.Registry((7, Schema, SchemaType.Avro)));
+    private static readonly DateTime Epoch = DateTime.UnixEpoch;
+
+    // JSON numbers can't hold NaN or the infinities, yet Avro floats can.
+    private static Gen<float> Special(Gen<float> g) => Gen.Frequency((6, g), (1, Gen.OneOf(Gen.Const(float.NaN), Gen.Const(float.PositiveInfinity), Gen.Const(float.NegativeInfinity))));
+    private static Gen<double> Special(Gen<double> g) => Gen.Frequency((6, g), (1, Gen.OneOf(Gen.Const(double.NaN), Gen.Const(double.PositiveInfinity), Gen.Const(double.NegativeInfinity))));
+
+    private static readonly Gen<byte[]> Encoded = Gen.Select(
+        Gen.Select(Gen.Long[-99_999_999_999, 99_999_999_999], Gen.Guid, Gen.Int[-30_000, 60_000], Gen.Long[-2_000_000_000_000, 4_000_000_000_000]),
+        Gen.Select(Gen.Long[-2_000_000_000_000_000, 4_000_000_000_000_000], Special(Gen.Float), Gen.Byte.Array[4], Gen.Long[0, 4_000_000_000_000].Nullable(),
+            Special(Gen.Double)),
+        (a, b) =>
+        {
+            var r = new Avro.Generic.GenericRecord(Parsed);
+            r.Add("amount", new Avro.AvroDecimal(new System.Numerics.BigInteger(a.Item1), 2));
+            r.Add("id", a.Item2);
+            r.Add("day", Epoch.AddDays(a.Item3));
+            r.Add("at", Epoch.AddMilliseconds(a.Item4));
+            r.Add("atMicros", Epoch.AddTicks(b.Item1 * 10));
+            r.Add("ratio", b.Item2);
+            r.Add("score", b.Item5);
+            r.Add("hash", new Avro.Generic.GenericFixed((Avro.FixedSchema)Parsed["hash"].Schema, b.Item3));
+            r.Add("maybe", b.Item4 is long ms ? Epoch.AddMilliseconds(ms) : null);
+            using var ms2 = new MemoryStream();
+            new Avro.Generic.GenericDatumWriter<object>(Parsed).Write(r, new Avro.IO.BinaryEncoder(ms2));
+            return TestSupport.Frame(7, ms2.ToArray());
+        });
+
+    [Fact]
+    public void Shown_values_encode_back_to_the_same_bytes()
+        => Encoded.Sample(bytes =>
+        {
+            var shown = Decoder.Decode(bytes);
+            Assert.Equal(PayloadFormat.Avro, shown.Format);
+            var again = Decoder.EncodeForSchema(7, shown.Display);
+            Assert.True(bytes.AsSpan().SequenceEqual(again), $"{shown.Text}\n{Convert.ToHexString(bytes)}\n{Convert.ToHexString(again)}");
+        }, iter: 3_000, print: b => Decoder.Decode(b).Text);
+
+    [Fact]
+    public void NaN_and_infinity_are_shown_and_encode_back()
+    {
+        const string schema = """{"type":"record","name":"R","fields":[{"name":"x","type":"float"},{"name":"y","type":["null","double"]}]}""";
+        var decoder = new PayloadDecoder(TestSupport.Registry((8, schema, SchemaType.Avro)));
+        // x = NaN (float), y = branch 1, -Infinity (double). Before, the value couldn't be shown at all ("decode failed").
+        var bytes = TestSupport.Frame(8, [0x00, 0x00, 0xC0, 0xFF, 0x02, 0, 0, 0, 0, 0, 0, 0xF0, 0xFF]);
+        var shown = decoder.Decode(bytes);
+        Assert.Equal(PayloadFormat.Avro, shown.Format);
+        Assert.Equal("""{"x":"NaN","y":"-Infinity"}""", shown.Text);
+        Assert.Equal(bytes, decoder.EncodeForSchema(8, shown.Text));
+    }
+}

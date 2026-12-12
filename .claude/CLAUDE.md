@@ -21,13 +21,15 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 - Browsing must never commit offsets or join groups: manual `Assign()`, auto-commit off, throwaway group id.
 - Streaming is `IAsyncEnumerable<KafkaMessage>`; every call takes a `CancellationToken`.
 - Memory matters at 100k+ rows: `DecodedPayload` stores only the compact `Text` (pretty `Display` is computed on demand);
-  raw bytes are kept only for non-text payloads; the grid's collection is replaced in one step, never row by row.
+  raw bytes (`RawKey`/`RawValue`/`RawHeaders`) are kept only when `Text`/`Headers` aren't exactly the original; the grid's
+  collection is replaced in one step, never row by row.
+- Re-send sends whatever wasn't edited as the original bytes (`ResendTests` checks this for every payload shape).
 - Kafka offsets can have gaps: never rely on seeing offset `end-1` (see `MessageBrowser.ScanWindow`).
 - Reset offsets keeps all its safeguards (preview, active-group block, type-to-confirm, stale-preview refusal, audit log, undo).
 - Testability comes from the architecture, not from test hooks: time is `TimeProvider` from DI (never `DateTime.Now`
-  or a bare `Task.Delay`), Kafka clients come from `IKafkaClientFactory` (tests use `FakeKafka.cs`), ViewModels use
-  the `SynchronizationContext` (`await`, `Progress<T>`) instead of Avalonia's `Dispatcher`, dependencies are required
-  constructor parameters, no optional or test-only members.
+  or a bare `Task.Delay`), Kafka clients come from `IKafkaClientFactory` (tests use `FakeKafka.cs`) and Schema Registry
+  clients from `ISchemaRegistryClients`, ViewModels use the `SynchronizationContext` (`await`, `Progress<T>`) instead of
+  Avalonia's `Dispatcher`, dependencies are required constructor parameters, no optional or test-only members.
 - "Load older" relies on the per-partition bound in `BrowseStats.Ranges`: every match at or above it was shown, none
   below. `BrowseTests` checks that pages never repeat or skip a message; keep it passing.
 - The README is user-facing only: no build, test or release instructions there. Those go in `docs/`.

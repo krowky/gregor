@@ -44,6 +44,12 @@ public interface IMessageProducer
 public interface IPayloadDecoder
 {
     DecodedPayload Decode(ReadOnlySpan<byte> bytes);
+
+    /// <summary>
+    /// Encodes JSON for a registry schema in Confluent wire format. Throws <see cref="FormatException"/> with a readable
+    /// message when the JSON doesn't fit the schema.
+    /// </summary>
+    byte[] EncodeForSchema(int schemaId, string json);
 }
 
 /// <summary>Creates a decoder bound to one cluster (so it can use that cluster's Schema Registry).</summary>

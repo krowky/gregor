@@ -277,14 +277,25 @@ public sealed class MessageBrowser(
         return (assignments, endOffsets, watermarks.ToDictionary(w => w.Key, w => w.Value.Low.Value));
     }
 
-    private static bool IsText(DecodedPayload p) => p.Format is PayloadFormat.Json or PayloadFormat.Text or PayloadFormat.Empty;
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     private static KafkaMessage Map(ConsumeResult<byte[], byte[]> r, IPayloadDecoder decoder)
     {
         var headers = new Dictionary<string, string>(StringComparer.Ordinal);
+        var exact = true;
         if (r.Message.Headers is { } hs)
             foreach (var h in hs)
-                headers[h.Key] = h.GetValueBytes() is { } b ? Encoding.UTF8.GetString(b) : "";
+            {
+                var bytes = h.GetValueBytes();
+                string text;
+                if (bytes is null) { text = ""; exact = false; }
+                else
+                {
+                    try { text = StrictUtf8.GetString(bytes); }
+                    catch (DecoderFallbackException) { text = Encoding.UTF8.GetString(bytes); exact = false; }
+                }
+                if (!headers.TryAdd(h.Key, text)) { headers[h.Key] = text; exact = false; }
+            }
 
         var key = decoder.Decode(r.Message.Key ?? []);
         var value = decoder.Decode(r.Message.Value ?? []);
@@ -301,8 +312,33 @@ public sealed class MessageBrowser(
             headers,
             keyLen + valLen)
         {
-            RawKey = IsText(key) ? null : r.Message.Key,
-            RawValue = IsText(value) ? null : r.Message.Value,
+            RawKey = RawUnlessText(key, r.Message.Key),
+            RawValue = RawUnlessText(value, r.Message.Value),
+            RawHeaders = exact ? null : r.Message.Headers!.Select(h => new MessageHeader(h.Key, h.GetValueBytes())).ToList(),
         };
+    }
+
+    /// <summary>The bytes, unless they are exactly the UTF-8 of the decoded text (then keeping them would only cost memory).</summary>
+    private static byte[]? RawUnlessText(DecodedPayload p, byte[]? bytes)
+    {
+        if (bytes is not { Length: > 0 }) return null;
+        if (p.Format is not (PayloadFormat.Json or PayloadFormat.Text)) return bytes;
+        return IsUtf8Of(p.Text, bytes) ? null : bytes;
+    }
+
+    private static bool IsUtf8Of(string text, ReadOnlySpan<byte> bytes)
+    {
+        if (Encoding.UTF8.GetByteCount(text) != bytes.Length) return false;
+        var rented = bytes.Length <= 1024 ? null : System.Buffers.ArrayPool<byte>.Shared.Rent(bytes.Length);
+        try
+        {
+            Span<byte> buffer = rented is null ? stackalloc byte[1024] : rented;
+            var n = Encoding.UTF8.GetBytes(text, buffer);
+            return buffer[..n].SequenceEqual(bytes);
+        }
+        finally
+        {
+            if (rented is not null) System.Buffers.ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 }

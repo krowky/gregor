@@ -8,7 +8,13 @@
     <ProjectReference Include="..\..\src\Gregor.Desktop\Gregor.Desktop.csproj" />
     <PackageReference Include="xunit.v3" Version="4.0.4" />
     <PackageReference Include="CsCheck" Version="5.0.2" />
+    <PackageReference Include="NSubstitute" Version="6.2.0" />
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The Kafka fakes Core is tested with, so ViewModels can run on the real Core services (browse, produce, decode). -->
+    <Compile Include="..\Gregor.Core.Tests\FakeKafka.cs" Link="Shared\FakeKafka.cs" />
+    <Compile Include="..\Gregor.Core.Tests\TestSupport.cs" Link="Shared\TestSupport.cs" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />

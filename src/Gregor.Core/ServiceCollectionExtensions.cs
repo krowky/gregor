@@ -21,8 +21,8 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<ISecretProtector>(_ => SecretProtector.ForCurrentPlatform());
         services.TryAddSingleton<IClusterConnectionStore>(sp => new JsonFileConnectionStore(sp.GetRequiredService<ISecretProtector>()));
         services.TryAddSingleton<IKafkaClientFactory, KafkaClientFactory>();
-        services.TryAddSingleton<PayloadDecoderFactory>();
-        services.TryAddSingleton<IPayloadDecoderFactory>(sp => sp.GetRequiredService<PayloadDecoderFactory>());
+        services.TryAddSingleton<ISchemaRegistryClients, SchemaRegistryClients>();
+        services.TryAddSingleton<IPayloadDecoderFactory, PayloadDecoderFactory>();
         services.TryAddSingleton<IMessageFilterFactory, JsMessageFilterFactory>();
         services.TryAddSingleton<IClusterService, ClusterService>();
         services.TryAddSingleton<IMessageBrowser, MessageBrowser>();

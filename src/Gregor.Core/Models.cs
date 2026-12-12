@@ -158,12 +158,22 @@ public sealed record KafkaMessage(
     int SizeBytes)
 {
     /// <summary>
-    /// Original bytes for non-text payloads (Avro, Protobuf, binary…), so they can be re-sent exactly.
-    /// Null for JSON/text, whose bytes are the UTF-8 of <see cref="DecodedPayload.Text"/> (saves memory). Not sent to web clients.
+    /// Original bytes, so the message can be re-sent exactly. Null when they are the UTF-8 of <see cref="DecodedPayload.Text"/>
+    /// (most JSON and text: saves memory); kept for Avro, Protobuf and binary, for JSON that was reformatted or trimmed for
+    /// display, and for text longer than the part shown. Not sent to web clients.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawKey { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawValue { get; init; }
+
+    /// <summary>
+    /// All headers as sent, in order, when <see cref="Headers"/> can't show them exactly: a key repeated, a value missing or
+    /// not UTF-8. Null otherwise (saves memory). Not sent to web clients.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<MessageHeader>? RawHeaders { get; init; }
 }
+
+/// <summary>A Kafka record header. Keys may repeat; the value may be missing (null) or any bytes.</summary>
+public sealed record MessageHeader(string Key, byte[]? Value);
 
 public sealed record ProduceRequest(
     Guid ClusterId,
@@ -182,6 +192,9 @@ public sealed record ProduceRequest(
     /// <summary>When set, sent as-is instead of the UTF-8 <see cref="Key"/>/<see cref="Value"/> (exact re-send of binary/Avro messages).</summary>
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawKey { get; init; }
     [System.Text.Json.Serialization.JsonIgnore] public byte[]? RawValue { get; init; }
+
+    /// <summary>When set, sent as-is, in order, instead of <see cref="Headers"/> (repeated keys, missing or binary values).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public IReadOnlyList<MessageHeader>? RawHeaders { get; init; }
 }
 
 public sealed record ProduceResult(string Topic, int Partition, long Offset, DateTimeOffset Timestamp);

@@ -21,7 +21,8 @@ see consumer-group lag, and re-send messages. Read-only by default: browsing nev
   since the preview, **Undo**, and an audit log (`reset-audit.log`) with the previous offsets.
 - **Produce / Re-send**: prefilled from the selected message, review step naming cluster and topic. Avro and JSON
   Schema values can be edited (re-encoded with the same schema, with readable errors like
-  `value.currency must be one of: CZK, EUR`); unchanged or Protobuf/binary values are sent byte-for-byte.
+  `value.currency must be one of: CZK, EUR`). Whatever you don't edit (key, value, headers) is re-sent byte-for-byte,
+  including Protobuf and binary values, repeated headers and values longer than shown.
 - **Keyboard**: Ctrl/⌘ K topics · Ctrl/⌘ F filter · Ctrl/⌘ Enter browse · Esc stop · Ctrl/⌘ L load older ·
   Ctrl/⌘ R re-send · F5 refresh · F1 all shortcuts.
 - **Themes**: dark and light, following the OS. Built on Avalonia 12.
