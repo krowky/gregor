@@ -70,6 +70,14 @@ foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     Shot(win, $"2-filter-error-{t}");
     m.Filter = null;
 
+    // A filter that never ends: the read stops after the per-message time limit, saying where.
+    m.Filter = "value.status === 'FAILED' || (() => { while (true) {} })()";
+    m.BrowseCommand.Execute(null);
+    Pump(() => !m.IsBrowsing && m.Error is not null, 10000);
+    Shot(win, $"2-filter-limit-{t}");
+    Console.WriteLine($"  runaway filter: {m.Error}");
+    m.Filter = null;
+
     // 4. Avro topic
     var avro = vm.Topics.First(x => x.Name.StartsWith("payments-avro"));
     vm.SelectedTopic = avro;

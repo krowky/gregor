@@ -139,7 +139,7 @@ public class ProduceDialogTests
         public Scenario(int start)
         {
             _original = Opened(start);
-            Vm = new ProduceViewModel(Producer, new JsMessageFilterFactory(), Cluster, "orders");
+            Vm = new ProduceViewModel(Producer, new JsMessageFilterFactory(TimeProvider.System), Cluster, "orders");
             if (_original is not null) Vm.LoadFrom(_original);
             _shown = (Vm.Key, Vm.Value, Vm.HeadersText);
             Vm.CloseRequested += r => Closes.Add((r, Producer.Pending.Count > 0));

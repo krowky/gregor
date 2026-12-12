@@ -78,7 +78,7 @@ public class BrowseTests
     {
         // "Now" for a time search without a time: a minute after the last message.
         var clock = new FakeTimeProvider(new DateTimeOffset(T0.AddMinutes(10)));
-        var browser = new MessageBrowser(new FakeKafkaClients(s.Log, s.Seed), new PayloadDecoderFactory(new SchemaRegistryClients()), new JsMessageFilterFactory(), clock);
+        var browser = new MessageBrowser(new FakeKafkaClients(s.Log, s.Seed), new PayloadDecoderFactory(new SchemaRegistryClients()), new JsMessageFilterFactory(clock), clock);
         BrowseStats? stats = null;
         var messages = Task.Run(async () =>
         {

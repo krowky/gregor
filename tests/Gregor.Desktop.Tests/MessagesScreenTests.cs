@@ -15,7 +15,11 @@ namespace Gregor.Desktop.Tests;
 public class MessagesScreenTests
 {
     private static readonly string[] TopicNames = ["orders", "payments"];
-    private static readonly string?[] FilterTexts = [null, "", "value.n < 5", "value.c === 'A'", "value.n ==="];
+    private static readonly string?[] FilterTexts =
+    [
+        null, "", "value.n < 5", "value.c === 'A'", "value.n ===", "value.n < 5 // small ones",
+        "1)})(), (function(){ while (true) {} })(), (function(){return (1", // tries to run code while being checked
+    ];
 
     // --- Steps ---
 
@@ -129,7 +133,7 @@ public class MessagesScreenTests
 
     internal sealed class Scenario
     {
-        public FakeBrowser Browser { get; } = new(new JsMessageFilterFactory());
+        public FakeBrowser Browser { get; } = new(new JsMessageFilterFactory(TimeProvider.System));
         public FakeTopics Topics { get; } = new();
         public MessagesViewModel Vm { get; }
         public ClusterConnection? Cluster { get; set; } = FakeBrowser.ClusterA;
@@ -147,7 +151,7 @@ public class MessagesScreenTests
         public Scenario()
         {
             var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 12, 12, 0, 0, TimeSpan.Zero));
-            Vm = new MessagesViewModel(Browser, Topics, new JsMessageFilterFactory(), new NoProducer(), new NoDialogs(), clock);
+            Vm = new MessagesViewModel(Browser, Topics, new JsMessageFilterFactory(TimeProvider.System), new NoProducer(), new NoDialogs(), clock);
             Vm.SetConnection(Cluster);
 
             Browser.OnBrowse = stream =>
@@ -194,6 +198,11 @@ public class MessagesScreenTests
             if (rows.Any(m => !delivered.Contains(key(m)))) Violations.Add("The grid shows messages that aren't from the read on screen.");
 
             if (Vm.SelectedMessage is { } sel && !rows.Contains(sel)) Violations.Add("The selected message isn't in the grid.");
+            // The filter box flags exactly the filters a read would refuse.
+            var refused = false;
+            try { new JsMessageFilterFactory(TimeProvider.System).Create(Vm.Filter); }
+            catch (FilterSyntaxException) { refused = true; }
+            if (refused != Vm.HasFilterError) Violations.Add($"The filter box {(refused ? "accepts" : "flags")} '{Vm.Filter}', which a read {(refused ? "refuses" : "accepts")}.");
             if (Vm.StopCommand.CanExecute(null) != Vm.IsBrowsing) Violations.Add("Stop is enabled when not reading, or the other way round.");
             if (Vm.IsBrowsing && Vm.BrowseCommand.CanExecute(null)) Violations.Add("Browse is enabled while reading.");
             if (!Vm.IsBrowsing && Vm.Summary.StartsWith("Scanning", StringComparison.Ordinal))
@@ -272,6 +281,14 @@ public class MessagesScreenTests
     [Fact]
     public void Load_older_continues_the_query_on_screen_not_the_one_being_typed()
         => Run([new SetLimit(5), new OpenTopic(0), new AnswerPartitions(0), new FinishRead(0), new SetFilter(2), new ClickLoadOlder()]);
+
+    [Fact]
+    public void A_filter_that_tries_to_run_code_while_typed_is_flagged_not_run()
+        => Run([new SetFilter(6), new OpenTopic(0), new AnswerPartitions(0), new ClickBrowse()]);
+
+    [Fact]
+    public void A_filter_with_a_trailing_comment_works()
+        => Run([new SetFilter(5), new OpenTopic(0), new AnswerPartitions(0), new FinishRead(0)]);
 
     [Fact]
     public void The_grid_only_ever_shows_the_read_on_screen()
