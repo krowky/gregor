@@ -42,6 +42,7 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 
 ```bash
 podman compose up -d            # Kafka :9092 + Schema Registry :8081 (needs a compose provider: podman-compose)
+                                # if docker-compose is also installed: export PODMAN_COMPOSE_PROVIDER=podman-compose
 dotnet build
 dotnet test --project tests/Gregor.Core.Tests  # unit + property tests, no broker (about 10 s)
 dotnet test --project tests/Gregor.Desktop.Tests  # ViewModel property tests, no broker (a few seconds)

@@ -17,6 +17,14 @@ The local cluster (`compose.yaml`) runs on [Podman](https://podman.io) with
 - Windows and macOS: install Podman, run `podman machine init` once and `podman machine start` after each reboot,
   then `pip install podman-compose`.
 
+`podman compose` uses the first compose provider it finds, and Docker's `docker-compose` comes before
+`podman-compose`. With Docker's compose installed too, it fails with "failed to connect to the docker API at
+unix:///run/podman/podman.sock". Choose podman-compose explicitly (add it to your shell profile to keep it):
+
+```bash
+export PODMAN_COMPOSE_PROVIDER=podman-compose
+```
+
 `podman compose down` stops it. `scripts/seed-test-data.sh` (run by the E2E tests) reaches the broker with
 `podman exec gregor-kafka`, and needs bash (Git Bash on Windows).
 
