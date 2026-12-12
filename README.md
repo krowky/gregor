@@ -53,3 +53,10 @@ Each download includes a short *Read me first.txt*.
 
 Connections are stored in your user settings folder; passwords go to your OS keychain where one is available. Every
 offset reset is recorded in `reset-audit.log` in the same folder.
+
+## License
+
+Copyright © 2026 Michal Chroust. Gregor is free software, licensed under the
+[GNU General Public License v3.0 or later](LICENSE): you may use, share and modify it, and versions you distribute must
+stay under the same license. The downloads also contain third-party components under their own licenses, listed in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

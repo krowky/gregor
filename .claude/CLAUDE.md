@@ -23,6 +23,8 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 - Kafka offsets can have gaps: never rely on seeing offset `end-1` (see `MessageBrowser.ScanWindow`).
 - Reset offsets keeps all its safeguards (preview, active-group block, type-to-confirm, stale-preview refusal, audit log, undo).
 - The README is user-facing only: no build, test or release instructions there. Those go in `docs/`.
+- License is GPL-3.0-or-later. New or upgraded packages must be GPL-3.0-compatible, and `THIRD-PARTY-NOTICES.txt`
+  must be regenerated with `python3 scripts/third-party-notices.py` (see `docs/DEVELOPMENT.md`).
 
 ## How to verify changes
 
