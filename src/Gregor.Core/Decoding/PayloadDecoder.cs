@@ -230,6 +230,17 @@ internal static class AvroJson
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
+    /// <summary>
+    /// "12.30" with all of the scale's digits, whatever the system's culture: AvroDecimal's own ToString uses the current
+    /// one, so a Czech system showed "12,30", which can't be edited and sent back.
+    /// </summary>
+    internal static string Decimal(Avro.AvroDecimal d)
+    {
+        var digits = System.Numerics.BigInteger.Abs(d.UnscaledValue).ToString(CultureInfo.InvariantCulture).PadLeft(d.Scale + 1, '0');
+        var text = d.Scale > 0 ? digits.Insert(digits.Length - d.Scale, ".") : digits;
+        return d.UnscaledValue.Sign < 0 ? "-" + text : text;
+    }
+
     private static void WriteValue(Utf8JsonWriter w, object? v)
     {
         switch (v)
@@ -256,9 +267,9 @@ internal static class AvroJson
             case float fl: w.WriteNumberValue(fl); break;
             case double d: w.WriteNumberValue(d); break;
             case byte[] bytes: w.WriteStringValue(Convert.ToBase64String(bytes)); break;
-            case DateTime dt: w.WriteStringValue(dt.ToUniversalTime().ToString("O")); break;
+            case DateTime dt: w.WriteStringValue(dt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture)); break;
             case Guid g: w.WriteStringValue(g); break;
-            case Avro.AvroDecimal dec: w.WriteStringValue(dec.ToString()); break;
+            case Avro.AvroDecimal dec: w.WriteStringValue(Decimal(dec)); break;
             case IDictionary map:
                 w.WriteStartObject();
                 foreach (DictionaryEntry e in map)

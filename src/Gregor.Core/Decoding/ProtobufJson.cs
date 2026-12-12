@@ -294,9 +294,9 @@ internal sealed class ProtobufSchema
             // JSON numbers lose precision above 2^53; write those as strings (as proto3 JSON does for 64-bit ints).
             // Range check, not Math.Abs: Math.Abs(long.MinValue) throws.
             case long l when l is >= -(1L << 53) and <= 1L << 53: w.WriteNumberValue(l); break;
-            case long l: w.WriteStringValue(l.ToString()); break;
+            case long l: w.WriteStringValue(l.ToString(CultureInfo.InvariantCulture)); break;
             case ulong u when u <= (1UL << 53): w.WriteNumberValue(u); break;
-            case ulong u: w.WriteStringValue(u.ToString()); break;
+            case ulong u: w.WriteStringValue(u.ToString(CultureInfo.InvariantCulture)); break;
             case int i: w.WriteNumberValue(i); break;
             default: w.WriteStringValue(v.ToString()); break;
         }
