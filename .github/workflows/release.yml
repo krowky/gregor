@@ -1,0 +1,68 @@
+# Builds ready-to-run Gregor packages for Windows, macOS (Apple Silicon + Intel) and Linux,
+# and publishes them as a GitHub release.
+#
+# Two ways to release:
+#   - Actions tab → "Release" → Run workflow → enter a version like v0.2.0
+#   - or push a tag:  git tag v0.3.0 && git push origin v0.3.0
+# Release notes come from docs/release-notes/<version>.md when that file exists.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, e.g. v0.2.0 (creates the tag on the selected branch)'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  VERSION: ${{ inputs.version || github.ref_name }}
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platforms: windows linux
+          - os: macos-latest # signs the .app bundles with the real codesign
+            platforms: macos
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Package
+        run: ./scripts/package.sh
+        env:
+          PLATFORMS: ${{ matrix.platforms }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.os }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/release-notes/${VERSION}.md"
+          [ -f "$notes" ] || notes=/dev/null
+          gh release create "$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "Gregor ${VERSION#v}" \
+            --notes-file "$notes"
