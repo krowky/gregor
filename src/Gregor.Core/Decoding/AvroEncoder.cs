@@ -126,6 +126,8 @@ internal static class AvroEncoder
     {
         var scale = int.Parse(l.GetProperty("scale") ?? "0", CultureInfo.InvariantCulture);
         var precision = l.GetProperty("precision") is { } p ? int.Parse(p, CultureInfo.InvariantCulture) : int.MaxValue;
+        // .NET's decimal holds at most 28 decimal places.
+        if (scale > 28) throw new FormatException($"{path} has a scale of {scale}; Gregor can edit decimals with a scale up to 28 only.");
         var rounded = Math.Round(value, scale);
         if (rounded != value) throw new FormatException($"{path} can have at most {scale} decimal places.");
         var whole = Math.Truncate(Math.Abs(rounded));

@@ -235,9 +235,21 @@ internal sealed class ProtobufSchema
                 FieldDescriptorProto.Type.TypeBool => "false",
                 _ => "0",
             };
-        object? value = doc.RootElement.TryGetProperty("value", out var v) ? new RawJson(v.GetRawText()) : null;
+        object? value = doc.RootElement.TryGetProperty("value", out var v) ? new RawJson(v.GetRawText())
+            : DefaultValue(entry.Fields.FirstOrDefault(f => f.Number == 2));
         return new(key, value);
     }
+
+    /// <summary>What proto3 JSON shows for a value left off the wire: its type's default.</summary>
+    private object? DefaultValue(FieldDescriptorProto? field) => field?.type switch
+    {
+        null => null,
+        FieldDescriptorProto.Type.TypeString or FieldDescriptorProto.Type.TypeBytes => "",
+        FieldDescriptorProto.Type.TypeBool => false,
+        FieldDescriptorProto.Type.TypeEnum => EnumName(field.TypeName, 0),
+        FieldDescriptorProto.Type.TypeMessage or FieldDescriptorProto.Type.TypeGroup => new RawJson("{}"),
+        _ => 0L,
+    };
 
     private string Timestamp(DescriptorProto type, byte[] data, int depth)
     {

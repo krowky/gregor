@@ -230,6 +230,24 @@ public class ProtobufDecodingTests
         }, iter: 3_000, print: r => Expected(r).ToJsonString());
 
     [Fact]
+    public void A_map_value_left_off_the_wire_is_its_types_default()
+    {
+        const string proto = """
+            syntax = "proto3";
+            enum Color { RED = 0; GREEN = 1; }
+            message M {
+              map<string, int64> n = 1; map<string, string> s = 2; map<string, bool> b = 3;
+              map<string, Color> c = 4; map<string, Child> m = 5; map<string, bytes> raw = 6;
+            }
+            message Child { int32 n = 1; }
+            """;
+        var w = new ProtoWriter();
+        for (var field = 1; field <= 6; field++) w.Bytes(field, new ProtoWriter().String(1, "k").ToArray()); // a key, no value
+        Assert.Equal("""{"n":{"k":0},"s":{"k":""},"b":{"k":false},"c":{"k":"RED"},"m":{"k":{}},"raw":{"k":""}}""",
+            Decode(proto, Body(w.ToArray())).Text);
+    }
+
+    [Fact]
     public void Bool_and_number_map_keys_are_written_as_in_proto3_json()
     {
         const string proto = """
