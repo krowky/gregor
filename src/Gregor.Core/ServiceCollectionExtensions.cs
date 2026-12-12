@@ -20,7 +20,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ISecretProtector>(_ => SecretProtector.ForCurrentPlatform());
         services.TryAddSingleton<IClusterConnectionStore>(sp => new JsonFileConnectionStore(sp.GetRequiredService<ISecretProtector>()));
-        services.TryAddSingleton<KafkaClientFactory>();
+        services.TryAddSingleton<IKafkaClientFactory, KafkaClientFactory>();
         services.TryAddSingleton<PayloadDecoderFactory>();
         services.TryAddSingleton<IPayloadDecoderFactory>(sp => sp.GetRequiredService<PayloadDecoderFactory>());
         services.TryAddSingleton<IMessageFilterFactory, JsMessageFilterFactory>();

@@ -3,7 +3,7 @@ using Confluent.Kafka.Admin;
 
 namespace Gregor.Core.Kafka;
 
-public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
+public sealed class ClusterService(IKafkaClientFactory factory, TimeProvider time) : IClusterService
 {
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
 
@@ -159,7 +159,7 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
         if (toDelete.Count > 0)
             await admin.DeleteConsumerGroupOffsetsAsync(request.GroupId, toDelete, new DeleteConsumerGroupOffsetsOptions { RequestTimeout = Timeout });
 
-        var at = DateTimeOffset.UtcNow;
+        var at = time.GetUtcNow();
         var log = Storage.GregorPaths.ResetAuditLog;
         Directory.CreateDirectory(Path.GetDirectoryName(log)!);
         var entry = System.Text.Json.JsonSerializer.Serialize(new
@@ -211,7 +211,7 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
             Dictionary<int, long>? byTime = null;
             if (req.Strategy == ResetStrategy.ToTimestamp)
             {
-                var ts = new Timestamp((req.Timestamp ?? DateTimeOffset.UtcNow).UtcDateTime);
+                var ts = new Timestamp((req.Timestamp ?? time.GetUtcNow()).UtcDateTime);
                 byTime = consumer.OffsetsForTimes(partitions.Select(p => new TopicPartitionTimestamp(req.Topic, p, ts)), Timeout)
                     .ToDictionary(o => o.Partition.Value, o => o.Offset.Value);
             }
@@ -221,16 +221,7 @@ public sealed class ClusterService(KafkaClientFactory factory) : IClusterService
                 var w = consumer.QueryWatermarkOffsets(new TopicPartition(req.Topic, p), Timeout);
                 long low = w.Low.Value, high = w.High.Value;
                 var current = committed.GetValueOrDefault(p, -1);
-                long next = req.Strategy switch
-                {
-                    ResetStrategy.Earliest => low,
-                    ResetStrategy.Latest => high,
-                    ResetStrategy.ToOffset => Math.Clamp(req.Offset ?? low, low, high),
-                    ResetStrategy.ToTimestamp => byTime![p] < 0 ? high : Math.Clamp(byTime[p], low, high),
-                    ResetStrategy.ShiftBy => Math.Clamp((current < 0 ? low : current) + (req.Shift ?? 0), low, high),
-                    ResetStrategy.Explicit => req.Offsets![p] < 0 ? -1 : Math.Clamp(req.Offsets[p], low, high),
-                    _ => current,
-                };
+                var next = ResetTargets.NewOffset(req, p, low, high, current, byTime?[p]);
                 return new ResetPreviewRow(p, current, next, low, high);
             }).ToList();
         }, ct);

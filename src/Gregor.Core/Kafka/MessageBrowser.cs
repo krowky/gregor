@@ -11,9 +11,10 @@ namespace Gregor.Core.Kafka;
 /// Stops when every partition reaches the high watermark captured at start, the limit is hit, or ct is cancelled.
 /// </summary>
 public sealed class MessageBrowser(
-    KafkaClientFactory factory,
+    IKafkaClientFactory factory,
     IPayloadDecoderFactory decoderFactory,
-    IMessageFilterFactory filterFactory) : IMessageBrowser
+    IMessageFilterFactory filterFactory,
+    TimeProvider time) : IMessageBrowser
 {
     private static readonly TimeSpan MetadataTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PollTimeout = TimeSpan.FromMilliseconds(250);
@@ -64,71 +65,104 @@ public sealed class MessageBrowser(
             var (assignments, endOffsets, lows) = ResolveStartPositions(conn, consumer, req);
             var ranges = assignments.ToDictionary(a => a.Partition.Value, a => (Start: a.Offset.Value, End: endOffsets[a.Partition.Value]));
             int emitted = 0, scanned = 0;
+            bool hasOlder;
 
-            // "Newest" with a filter: the newest N messages may hold no match, so step backwards in growing windows
-            // until we have Limit matches, hit MaxScanned, or reach the start of the log. Each window is read
-            // oldest→newest, so windows are read whole and only then is the newest Limit kept.
-            var backward = req.StartFrom == StartFrom.Newest && filter is not null;
-            if (!backward)
+            if (req.StartFrom != StartFrom.Newest)
             {
                 if (assignments.Count > 0)
                     ScanWindow(consumer, assignments, endOffsets, req, filter, decoder,
                         m => { writer.WriteAsync(m, ct).AsTask().GetAwaiter().GetResult(); emitted++; },
-                        () => emitted >= req.Limit, ref scanned, ct);
+                        () => emitted >= req.Limit, req.MaxScanned, ref scanned, ct);
+                hasOlder = ranges.Any(r => r.Value.Start > lows[r.Key]);
             }
             else
             {
-                var collected = new List<KafkaMessage>();
-                var window = assignments.Count == 0 ? 0 : (long)Math.Ceiling(req.Limit / (double)assignments.Count);
-                while (assignments.Count > 0 && !ct.IsCancellationRequested)
-                {
-                    ScanWindow(consumer, assignments, endOffsets, req, filter, decoder, collected.Add, () => false, ref scanned, ct);
-                    if (collected.Count >= req.Limit || scanned >= req.MaxScanned) break;
-
-                    window = Math.Min(window * 4, 100_000);
-                    assignments = [];
-                    endOffsets = [];
-                    foreach (var (p, r) in ranges.ToList())
-                    {
-                        if (r.Start <= lows[p]) continue;
-                        var start = Math.Max(lows[p], r.Start - window);
-                        assignments.Add(new TopicPartitionOffset(req.Topic, p, start));
-                        endOffsets[p] = r.Start;
-                        ranges[p] = (start, r.End);
-                    }
-                }
-
-                var kept = collected.OrderByDescending(m => m.Timestamp).ThenByDescending(m => m.Offset).Take(req.Limit).ToList();
-                var dropped = collected.Except(kept).ToList();
-                // "Load older" must still find matches we read but didn't return: start it just above them.
-                foreach (var p in ranges.Keys.ToList())
-                {
-                    var keptMin = kept.Where(m => m.Partition == p).Select(m => (long?)m.Offset).Min();
-                    var droppedMax = dropped.Where(m => m.Partition == p).Select(m => (long?)m.Offset).Max();
-                    if (keptMin is long km) ranges[p] = (km, ranges[p].End);
-                    else if (droppedMax is long dm) ranges[p] = (dm + 1, ranges[p].End);
-                }
+                var kept = ReadNewest(consumer, endOffsets, lows, req, filter, decoder, ref scanned, ct, out var bounds);
                 foreach (var m in kept)
                 {
                     ct.ThrowIfCancellationRequested();
                     writer.WriteAsync(m, ct).AsTask().GetAwaiter().GetResult();
                     emitted++;
                 }
+                ranges = bounds.ToDictionary(b => b.Key, b => (Start: b.Value, End: endOffsets[b.Key]));
+                hasOlder = bounds.Any(b => b.Value > lows[b.Key]);
             }
 
             consumer.Close();
-            req.OnCompleted?.Invoke(new BrowseStats(scanned, emitted, ranges));
+            req.OnCompleted?.Invoke(new BrowseStats(scanned, emitted, ranges, hasOlder));
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { error = ex; }
         finally { writer.TryComplete(error); }
     }
 
+    /// <summary>
+    /// "Newest" (and "Load older"): the newest <see cref="BrowseRequest.Limit"/> matches below each partition's end.
+    /// Steps backwards in growing windows until there are enough matches, the scan limit is used up, or the log starts.
+    /// </summary>
+    /// <param name="bounds">Per partition, where the next "Load older" page has to continue: every match at or above
+    /// it was returned now (or on an earlier page) and nothing below it was.</param>
+    private static List<KafkaMessage> ReadNewest(
+        IConsumer<byte[], byte[]> consumer, Dictionary<int, long> endOffsets, Dictionary<int, long> lows, BrowseRequest req,
+        IMessageFilter? filter, IPayloadDecoder decoder, ref int scanned, CancellationToken ct, out Dictionary<int, long> bounds)
+    {
+        // Everything from a partition's bound up to its end has been read; it starts at the end (nothing read yet).
+        var bound = bounds = new Dictionary<int, long>(endOffsets);
+        var maxScanned = Math.Max(1, req.MaxScanned);
+        var collected = new List<KafkaMessage>();
+        long? window = null; // per partition; the first window takes an even share of Limit, later ones grow
+
+        while (!ct.IsCancellationRequested && collected.Count < req.Limit && scanned < maxScanned)
+        {
+            var open = bound.Where(b => b.Value > lows[b.Key]).Select(b => b.Key).Order().ToList();
+            if (open.Count == 0) break;
+
+            // A window is always read whole: a partly read window would leave a hole that no later page could reach
+            // (pages continue below the bound). So never plan more offsets than the scan limit has left; with offset
+            // gaps a window holds at most as many messages as offsets.
+            var left = maxScanned - scanned;
+            var planned = new Dictionary<int, long>();
+            foreach (var (p, i) in open.Select((p, i) => (p, i)))
+            {
+                // Even shares, the remainder going to the first partitions, so neither the limit nor the scan limit
+                // is overshot or missed by rounding.
+                var share = Math.Min(left / open.Count + (i < left % open.Count ? 1 : 0),
+                    window ??= Math.Max(1, (long)Math.Ceiling(req.Limit / (double)open.Count)));
+                var size = Math.Min(share, bound[p] - lows[p]);
+                if (size > 0) planned[p] = size;
+            }
+
+            var assignments = planned.Select(x => new TopicPartitionOffset(req.Topic, x.Key, bound[x.Key] - x.Value)).ToList();
+            var windowEnds = planned.ToDictionary(x => x.Key, x => bound[x.Key]);
+            ScanWindow(consumer, assignments, windowEnds, req, filter, decoder, collected.Add, () => false, int.MaxValue, ref scanned, ct);
+            foreach (var (p, size) in planned) bound[p] -= size;
+            window = Math.Min(window!.Value * 4, 100_000);
+        }
+
+        // Keep Limit messages, the newest by time: drop, one by one, the oldest end of a partition that has the oldest
+        // timestamp. Within a partition what is kept stays a run of its newest matches (by offset; producers can set
+        // timestamps out of order), so everything dropped is below what is kept, and the next "Load older" page, which
+        // reads below the bound, finds it.
+        var byPartition = collected.GroupBy(m => m.Partition).ToDictionary(g => g.Key, g => g.OrderBy(m => m.Offset).ToList());
+        var droppedCount = byPartition.Keys.ToDictionary(p => p, _ => 0);
+        var oldestEnds = new PriorityQueue<int, (DateTimeOffset, long)>();
+        foreach (var (p, list) in byPartition) oldestEnds.Enqueue(p, (list[0].Timestamp, list[0].Offset));
+        for (var excess = collected.Count - req.Limit; excess > 0; excess--)
+        {
+            var p = oldestEnds.Dequeue();
+            var list = byPartition[p];
+            var dropped = ++droppedCount[p];
+            bound[p] = list[dropped - 1].Offset + 1;
+            if (dropped < list.Count) oldestEnds.Enqueue(p, (list[dropped].Timestamp, list[dropped].Offset));
+        }
+        return byPartition.SelectMany(x => x.Value.Skip(droppedCount[x.Key])).ToList();
+    }
+
     /// <summary>Reads each assigned partition from its start offset up to (excluding) its end offset.</summary>
     private static void ScanWindow(
         IConsumer<byte[], byte[]> consumer, List<TopicPartitionOffset> assignments, Dictionary<int, long> endOffsets,
         BrowseRequest req, IMessageFilter? filter, IPayloadDecoder decoder, Action<KafkaMessage> sink, Func<bool> limitReached,
-        ref int scanned, CancellationToken ct)
+        int maxScanned, ref int scanned, CancellationToken ct)
     {
         consumer.Assign(assignments);
         // Pause state can survive re-assignment (librdkafka keeps it per partition), so resume explicitly.
@@ -143,7 +177,7 @@ public sealed class MessageBrowser(
         }
 
         var matched = 0;
-        while (remaining.Count > 0 && !limitReached() && scanned < req.MaxScanned && !ct.IsCancellationRequested)
+        while (remaining.Count > 0 && !limitReached() && scanned < maxScanned && !ct.IsCancellationRequested)
         {
             var result = consumer.Consume(PollTimeout);
             if (result is null)
@@ -207,7 +241,7 @@ public sealed class MessageBrowser(
         Dictionary<int, long>? timestampOffsets = null;
         if (req.StartFrom == StartFrom.Timestamp)
         {
-            var ts = new Timestamp((req.Timestamp ?? DateTimeOffset.UtcNow).UtcDateTime);
+            var ts = new Timestamp((req.Timestamp ?? time.GetUtcNow()).UtcDateTime);
             timestampOffsets = consumer
                 .OffsetsForTimes(partitionIds.Select(p => new TopicPartitionTimestamp(req.Topic, p, ts)), MetadataTimeout)
                 .ToDictionary(o => o.Partition.Value, o => o.Offset.Value);

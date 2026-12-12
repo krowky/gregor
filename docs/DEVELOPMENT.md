@@ -35,6 +35,17 @@ inserted or cut off. It checks that decoding never throws or blows up memory, th
 recognised, and that valid messages (and edited Avro values) decode to exactly what was encoded. The Schema Registry
 is faked with NSubstitute.
 
+Browsing and resets are tested the same way, without a broker:
+
+- `BrowseTests` reads random topics through `FakeKafka.cs`: a log with offset gaps (also right before the high
+  watermark), a low watermark above 0, out-of-order timestamps, and a consumer that behaves like librdkafka at its least
+  convenient (partitions served in random order, empty polls, missing end-of-partition events, unknown position until
+  the first fetch, a message after pause, pause state surviving a new assignment). Forward browses must return the
+  first matches from the start position; "Load older" pages must never repeat or skip a match, must go backwards, and
+  must be full unless nothing older is left or the scan limit stopped them.
+- `ResetTargetsTests` checks where a reset moves a group: inside the log, what the strategy says (exact arithmetic, no
+  overflow), and Undo puts back exactly the previous offset.
+
 - A failure prints a seed. Reproduce it with `CsCheck_Seed=<seed> dotnet test --project tests/Gregor.Core.Tests`.
 - Property tests fix their iteration count; for a longer hunt, raise `iter:` locally (or use `time:` seconds).
 - CsCheck's `Gen.Char` is ASCII only: use `TestSupport.Unicode(...)` for text so multi-byte UTF-8 is exercised.
@@ -54,9 +65,11 @@ joining, and time passing. A failure prints the shortest sequence of steps it fo
 - Time comes from `FakeTimeProvider`, so debounces run when the test advances the clock, not on a real timer.
 - A fixed bug gets a regression `[Fact]` with the shortest sequence that found it.
 
-**Testability rule:** ViewModels get time from `TimeProvider` through DI (`TimeProvider.System` is registered in
-`AddGregorCore`), never `DateTime.Now`/`DateTimeOffset.UtcNow` or `Task.Delay` without a `TimeProvider`. Dependencies
-are required constructor parameters; don't add optional parameters or members that exist only for tests.
+**Testability rule:** time comes from `TimeProvider` through DI (`TimeProvider.System` is registered in
+`AddGregorCore`), never `DateTime.Now`/`DateTimeOffset.UtcNow` or `Task.Delay` without a `TimeProvider`. Kafka clients
+come from `IKafkaClientFactory`, so Core runs against any implementation of the Confluent client interfaces. Logic that
+needs no broker (like `ResetTargets`) is a plain function. Dependencies are required constructor parameters; don't add
+optional parameters or members that exist only for tests.
 
 ## Layout
 

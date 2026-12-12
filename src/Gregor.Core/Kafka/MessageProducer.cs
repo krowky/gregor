@@ -4,7 +4,7 @@ using Confluent.Kafka;
 namespace Gregor.Core.Kafka;
 
 /// <summary>Produces UTF-8 key/value messages. Creates a producer per call — fine for a UI tool; pool it if you add bulk replay.</summary>
-public sealed class MessageProducer(KafkaClientFactory factory, Decoding.PayloadDecoderFactory decoders) : IMessageProducer
+public sealed class MessageProducer(IKafkaClientFactory factory, Decoding.PayloadDecoderFactory decoders) : IMessageProducer
 {
     public async Task<ProduceResult> ProduceAsync(ProduceRequest request, CancellationToken ct = default)
     {
