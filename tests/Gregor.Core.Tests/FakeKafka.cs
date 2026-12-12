@@ -5,9 +5,14 @@ using NSubstitute;
 
 namespace Gregor.Core.Tests;
 
-/// <summary>One message in a <see cref="FakeLog"/>: its value is <c>{"n":N}</c>, so filters can select on it.</summary>
+/// <summary>
+/// One message in a <see cref="FakeLog"/>: its value is <c>{"n":N}</c>, so filters can select on it, unless
+/// <see cref="Content"/> gives the exact key, value and headers.
+/// </summary>
 internal sealed record FakeRecord(int Partition, long Offset, DateTime Timestamp, int N)
 {
+    public Message<byte[], byte[]>? Content { get; init; }
+
     public override string ToString() => $"p{Partition}@{Offset}(n={N}, t={Timestamp:HH:mm:ss})";
 }
 
@@ -26,11 +31,14 @@ internal sealed class FakeLog(string topic, IReadOnlyDictionary<int, (long Low, 
         $"  partition {p.Key}: low {p.Value.Low}, high {p.Value.High}: {string.Join(" ", p.Value.Records)}"));
 }
 
-/// <summary>Serves a <see cref="FakeLog"/> through the client interfaces Core uses.</summary>
+/// <summary>Serves a <see cref="FakeLog"/> through the client interfaces Core uses. Produced messages are recorded, not stored.</summary>
 internal sealed class FakeKafkaClients(FakeLog log, int seed) : IKafkaClientFactory
 {
     public static readonly ClusterConnection Connection = new() { Name = "fake", BootstrapServers = "fake:9092" };
     private int _consumers;
+
+    /// <summary>Every message produced through this factory: topic, partition (null = chosen by key) and the message.</summary>
+    public List<(string Topic, int? Partition, Message<byte[], byte[]> Message)> Produced { get; } = [];
 
     public Task<ClusterConnection> GetConnectionAsync(Guid clusterId, CancellationToken ct) => Task.FromResult(Connection);
 
@@ -44,7 +52,28 @@ internal sealed class FakeKafkaClients(FakeLog log, int seed) : IKafkaClientFact
     }
 
     public IConsumer<byte[], byte[]> CreateBrowsingConsumer(ClusterConnection c) => new FakeConsumer(log, seed + 7919 * _consumers++);
-    public IProducer<byte[], byte[]> CreateProducer(ClusterConnection c) => throw new NotSupportedException();
+    public IProducer<byte[], byte[]> CreateProducer(ClusterConnection c)
+    {
+        var producer = Substitute.For<IProducer<byte[], byte[]>>();
+        producer.ProduceAsync(Arg.Any<string>(), Arg.Any<Message<byte[], byte[]>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(Deliver(call.ArgAt<string>(0), null, call.ArgAt<Message<byte[], byte[]>>(1))));
+        producer.ProduceAsync(Arg.Any<TopicPartition>(), Arg.Any<Message<byte[], byte[]>>(), Arg.Any<CancellationToken>())
+            .Returns(call => Task.FromResult(Deliver(call.ArgAt<TopicPartition>(0).Topic, call.ArgAt<TopicPartition>(0).Partition.Value, call.ArgAt<Message<byte[], byte[]>>(1))));
+        return producer;
+    }
+
+    private DeliveryResult<byte[], byte[]> Deliver(string topic, int? partition, Message<byte[], byte[]> message)
+    {
+        lock (Produced)
+        {
+            Produced.Add((topic, partition, message));
+            return new DeliveryResult<byte[], byte[]>
+            {
+                TopicPartitionOffset = new TopicPartitionOffset(topic, partition ?? 0, Produced.Count - 1),
+                Message = message,
+            };
+        }
+    }
 }
 
 /// <summary>
@@ -121,7 +150,13 @@ internal sealed class FakeConsumer(FakeLog log, int seed) : IConsumer<byte[], by
         return new ConsumeResult<byte[], byte[]>
         {
             TopicPartitionOffset = new TopicPartitionOffset(log.Topic, partition, next.Offset),
-            Message = new Message<byte[], byte[]>
+            Message = next.Content is { } content ? new Message<byte[], byte[]>
+            {
+                Key = content.Key,
+                Value = content.Value,
+                Timestamp = new Timestamp(next.Timestamp, TimestampType.CreateTime),
+                Headers = content.Headers,
+            } : new Message<byte[], byte[]>
             {
                 Key = Encoding.UTF8.GetBytes($"key-{next.N}"),
                 Value = Encoding.UTF8.GetBytes($$"""{"n":{{next.N}}}"""),

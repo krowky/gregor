@@ -32,8 +32,9 @@ CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` a
 `tests/Gregor.Core.Tests` (xUnit v3 + [CsCheck](https://github.com/AnthonyLloyd/CsCheck)) feeds the payload decoders
 generated input: random bytes, plausible Protobuf field soup, and valid Protobuf / Avro messages with bytes flipped,
 inserted or cut off. It checks that decoding never throws or blows up memory, that valid UTF-8 and JSON are always
-recognised, and that valid messages (and edited Avro values) decode to exactly what was encoded. The Schema Registry
-is faked with NSubstitute.
+recognised, and that valid messages (and edited Avro values) decode to exactly what was encoded. Avro values Gregor
+shows (logical types, NaN and infinities included) must encode back to the same bytes. The Schema Registry is faked
+with NSubstitute.
 
 Browsing and resets are tested the same way, without a broker:
 
@@ -62,9 +63,18 @@ sequence of steps it found and a seed.
 - Messages screen: opening topics, switching clusters, changing the query, Browse, Load older, Stop and row selection,
   while reads deliver, finish or fail in any order. The grid may only show the cluster, topic and query on screen,
   never a message twice, and exactly what was read once reading is done; Load older continues the query on screen.
+- Produce dialog: typing, Review/Back/Send/Cancel, and sends answered late, written or refused. Review is enabled
+  exactly when the form can be sent, a send carries what was on screen, and the dialog closes once: with the result
+  when the message was written, never as cancelled while a send may still write it.
+- Re-send (`ResendTests`), on the real Core browse, decode, encode and produce over `FakeKafka.cs`: a message of any
+  shape (JSON compact or indented, text, binary, Avro, JSON Schema, unknown schema, longer than shown; headers repeated,
+  missing or binary) is read back, opened, reviewed and sent. Unchanged, it is produced byte for byte as it was; an
+  edited key, value or header is exactly what was typed.
 
 - `FakeCluster` is a scriptable `IClusterService`: each call waits until the test answers or fails it, so replies can
   be reordered. It applies resets with the same rules as `ClusterService` (blocker, stale-preview refusal).
+- `FakeKafka.cs` and `TestSupport.cs` are linked in from `Gregor.Core.Tests`, so ViewModels can also run on the real
+  Core services. `FakeKafkaClients.Produced` records what was produced.
 - `FakeBrowser` is a scriptable `IMessageBrowser` whose reads the test drives message by message (`FakeTopics` serves
   partition lists the same way). Its streams resume on the UI loop, not the thread pool (so not `ReadAllAsync`).
 - `UiLoop` is a single-threaded `SynchronizationContext` standing in for the UI thread; `Drain()` runs everything
@@ -76,7 +86,8 @@ sequence of steps it found and a seed.
 
 **Testability rule:** time comes from `TimeProvider` through DI (`TimeProvider.System` is registered in
 `AddGregorCore`), never `DateTime.Now`/`DateTimeOffset.UtcNow` or `Task.Delay` without a `TimeProvider`. Kafka clients
-come from `IKafkaClientFactory`, so Core runs against any implementation of the Confluent client interfaces. Logic that
+come from `IKafkaClientFactory` and Schema Registry clients from `ISchemaRegistryClients`, so Core runs against any
+implementation of the Confluent client interfaces. Logic that
 needs no broker (like `ResetTargets`) is a plain function. ViewModels don't touch Avalonia's `Dispatcher`: they continue
 on the UI thread's `SynchronizationContext` (`await`, `Progress<T>`). Dependencies are required constructor parameters;
 don't add optional parameters or members that exist only for tests.

@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Collections;
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Avro.Generic;
@@ -234,6 +235,9 @@ internal static class AvroJson
             case bool b: w.WriteBooleanValue(b); break;
             case int i: w.WriteNumberValue(i); break;
             case long l: w.WriteNumberValue(l); break;
+            // JSON has no NaN or infinity: write them as the strings System.Text.Json uses ("NaN", "Infinity", "-Infinity").
+            case float fl when !float.IsFinite(fl): w.WriteStringValue(fl.ToString(CultureInfo.InvariantCulture)); break;
+            case double d when !double.IsFinite(d): w.WriteStringValue(d.ToString(CultureInfo.InvariantCulture)); break;
             case float fl: w.WriteNumberValue(fl); break;
             case double d: w.WriteNumberValue(d); break;
             case byte[] bytes: w.WriteStringValue(Convert.ToBase64String(bytes)); break;
@@ -259,33 +263,11 @@ internal static class AvroJson
     }
 }
 
-/// <summary>One Schema Registry client per registry URL + credentials, shared across browse sessions.</summary>
-public sealed class PayloadDecoderFactory : IPayloadDecoderFactory, IDisposable
+/// <summary>Creates decoders bound to a cluster's Schema Registry (if it has one).</summary>
+public sealed class PayloadDecoderFactory(ISchemaRegistryClients registries) : IPayloadDecoderFactory
 {
-    private readonly ConcurrentDictionary<(string Url, string? User), CachedSchemaRegistryClient> _clients = new();
     private static readonly PayloadDecoder Plain = new();
 
-    public IPayloadDecoder Create(ClusterConnection connection) => CreateDecoder(connection);
-
-    public PayloadDecoder CreateDecoder(ClusterConnection connection)
-    {
-        if (string.IsNullOrWhiteSpace(connection.SchemaRegistryUrl)) return Plain;
-
-        var client = _clients.GetOrAdd((connection.SchemaRegistryUrl!, connection.SchemaRegistryUsername), key =>
-        {
-            var config = new SchemaRegistryConfig { Url = key.Url, RequestTimeoutMs = 5000 };
-            if (!string.IsNullOrEmpty(key.User))
-            {
-                config.BasicAuthCredentialsSource = AuthCredentialsSource.UserInfo;
-                config.BasicAuthUserInfo = $"{key.User}:{connection.SchemaRegistryPassword}";
-            }
-            return new CachedSchemaRegistryClient(config);
-        });
-        return new PayloadDecoder(client);
-    }
-
-    public void Dispose()
-    {
-        foreach (var c in _clients.Values) c.Dispose();
-    }
+    public IPayloadDecoder Create(ClusterConnection connection)
+        => registries.For(connection) is { } registry ? new PayloadDecoder(registry) : Plain;
 }

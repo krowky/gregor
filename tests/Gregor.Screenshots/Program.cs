@@ -177,5 +177,17 @@ foreach (var theme in new[] { ThemeVariant.Dark, ThemeVariant.Light })
     pd2.Show();
     Shot(pd2, $"9-resend-avro-{t}");
     pd2.Close();
+
+    // A plain-text value that starts like JSON: a warning, not an error, and it can still be reviewed and sent.
+    var textProduce = new ProduceViewModel(App.Services.GetRequiredService<IMessageProducer>(), App.Services.GetRequiredService<IMessageFilterFactory>(), conn, "orders");
+    textProduce.Key = "order-42";
+    textProduce.Value = "[INFO] order 42 retried";
+    textProduce.HeadersText = "trace: a\ntrace: b";
+    var pd3 = new ProduceDialog { DataContext = textProduce, Width = 640, Height = 680 };
+    pd3.Show();
+    Shot(pd3, $"15-produce-text-warning-{t}");
+    textProduce.ReviewCommand.Execute(null);
+    Shot(pd3, $"16-produce-text-review-{t}");
+    pd3.Close();
     win.Close();
 }

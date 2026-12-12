@@ -70,8 +70,8 @@ internal static class AvroEncoder
                 Schema.Type.Boolean => e.GetBoolean(),
                 Schema.Type.Int => e.GetInt32(),
                 Schema.Type.Long => e.ValueKind == JsonValueKind.String ? long.Parse(e.GetString()!, CultureInfo.InvariantCulture) : e.GetInt64(),
-                Schema.Type.Float => e.GetSingle(),
-                Schema.Type.Double => e.GetDouble(),
+                Schema.Type.Float => e.ValueKind == JsonValueKind.String ? (float)NonFinite(e.GetString()) : e.GetSingle(),
+                Schema.Type.Double => e.ValueKind == JsonValueKind.String ? NonFinite(e.GetString()) : e.GetDouble(),
                 Schema.Type.String => e.ValueKind == JsonValueKind.String ? e.GetString() : throw new FormatException(),
                 Schema.Type.Bytes => Convert.FromBase64String(e.GetString() ?? ""),
                 _ => throw new FormatException(),
@@ -82,6 +82,15 @@ internal static class AvroEncoder
             throw new FormatException($"{path} must be {Describe(p)}.");
         }
     }
+
+    /// <summary>NaN and the infinities, which the decoder writes as strings because JSON numbers can't hold them.</summary>
+    private static double NonFinite(string? s) => s switch
+    {
+        "NaN" => double.NaN,
+        "Infinity" => double.PositiveInfinity,
+        "-Infinity" => double.NegativeInfinity,
+        _ => throw new FormatException(),
+    };
 
     private static object? Logical(LogicalSchema l, JsonElement e, string path)
     {
@@ -130,6 +139,7 @@ internal static class AvroEncoder
         (PrimitiveSchema { Tag: Schema.Type.Long }, JsonValueKind.String) => true,
         (PrimitiveSchema { Tag: Schema.Type.Int }, JsonValueKind.Number) => e.TryGetInt32(out _),
         (PrimitiveSchema { Tag: Schema.Type.Long or Schema.Type.Float or Schema.Type.Double }, JsonValueKind.Number) => true,
+        (PrimitiveSchema { Tag: Schema.Type.Float or Schema.Type.Double }, JsonValueKind.String) => e.GetString() is "NaN" or "Infinity" or "-Infinity",
         (PrimitiveSchema { Tag: Schema.Type.Boolean }, JsonValueKind.True or JsonValueKind.False) => true,
         _ => false,
     };
