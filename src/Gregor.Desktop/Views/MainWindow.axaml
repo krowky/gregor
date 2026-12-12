@@ -13,7 +13,7 @@
     <Border DockPanel.Dock="Bottom" Background="{DynamicResource G.Bar}" BorderBrush="{DynamicResource G.Border}" BorderThickness="0,1,0,0" Padding="16,6">
       <DockPanel>
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="12">
-          <TextBlock Classes="muted" FontSize="12" Text="Gregor 0.2 · browsing never commits offsets" VerticalAlignment="Center" />
+          <TextBlock Classes="muted" FontSize="12" Text="Gregor 0.2.1 · browsing never commits offsets" VerticalAlignment="Center" />
           <Button Classes="ghost" MinHeight="22" Padding="6,0" FontSize="12" Command="{Binding ToggleShortcutsCommand}" Content="Shortcuts (F1)"
                   Foreground="{DynamicResource G.TextMuted}" />
         </StackPanel>

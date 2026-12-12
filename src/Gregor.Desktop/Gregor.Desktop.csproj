@@ -6,7 +6,7 @@
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <AssemblyName>Gregor</AssemblyName>
     <Product>Gregor</Product>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <ApplicationIcon>Assets\gregor.ico</ApplicationIcon>
     <!-- Release builds: one self-contained file per OS (dotnet publish -r <rid>) -->
     <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
