@@ -156,6 +156,16 @@ public class AvroTests
         Assert.Contains($"\"dec\":\"{canonicalDec}\"", decoder.Decode(canonical).Text);
     }
 
+    [Fact]
+    public void A_decimal_with_a_scale_beyond_28_is_refused_saying_why()
+    {
+        // Valid Avro, but .NET's decimal can't hold 30 decimal places.
+        const string schema = """{"type":"record","name":"D","fields":[{"name":"x","type":{"type":"bytes","logicalType":"decimal","precision":40,"scale":30}}]}""";
+        var decoder = new PayloadDecoder(TestSupport.Registry((13, schema, SchemaType.Avro)));
+        var error = Assert.Throws<FormatException>(() => decoder.EncodeForSchema(13, """{"x":"1.5"}"""));
+        Assert.Equal("value.x has a scale of 30; Gregor can edit decimals with a scale up to 28 only.", error.Message);
+    }
+
     [Theory]
     [InlineData("ts", "\"yesterday\"", "timestamp-millis")]
     [InlineData("u", "\"not-a-uuid\"", "uuid")]
