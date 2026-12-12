@@ -48,6 +48,12 @@ Browsing and resets are tested the same way, without a broker:
   is "no match"); validation and compilation agree on any input and never run the expression; the per-message time
   and memory limits stop a runaway filter (with the browse reporting where) but never trip on ordinary ones. The time
   limit runs on the injected `TimeProvider`, so tests use a clock that ticks on every read.
+- `ConnectionStoreTests` saves, edits, clears and deletes connections at random against a fake keychain that locks
+  and unlocks, reopening the store in between: what is read back is what was saved, in order (an edit keeps its
+  place); a password in the keychain is never in the file, and saving one connection while the keychain is locked never
+  erases another's; the keychain keeps nothing of a deleted connection or a cleared password; the file is owner-only. A
+  damaged `connections.json` is moved aside unchanged (`connections.json.unreadable-<time>`) and the store keeps
+  working.
 - `ResetTargetsTests` checks where a reset moves a group: inside the log, what the strategy says (exact arithmetic, no
   overflow), and Undo puts back exactly the previous offset.
 
@@ -132,7 +138,9 @@ runtime, so they ship `THIRD-PARTY-NOTICES.txt` with all of those licenses.
 - **Browsing never commits offsets:** manual `Assign()`, auto-commit off, throwaway group id.
 - **Every call takes a `CancellationToken`** (Stop button / websocket disconnect → consume loop stops).
 - **Secrets behind `ISecretProtector`.** Windows: DPAPI. macOS: Keychain (`security`). Linux: Secret Service
-  (`secret-tool`), falling back to the `chmod 600` connections file. `GREGOR_CONFIG_DIR` overrides the config folder.
+  (`secret-tool`), falling back to the `chmod 600` connections file (a password stored there is marked `plain:`, so
+  it can't be mistaken for a keychain reference). Saving or deleting one connection leaves the other entries exactly as
+  stored. `GREGOR_CONFIG_DIR` overrides the config folder.
 
 ## Web API
 

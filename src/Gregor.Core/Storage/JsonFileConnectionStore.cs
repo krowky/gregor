@@ -1,14 +1,20 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace Gregor.Core.Storage;
 
 /// <summary>
 /// Desktop store: connections.json in the user's app-data folder. Passwords go through <see cref="ISecretProtector"/>
-/// (DPAPI on Windows); the file is owner-only (chmod 600) on macOS/Linux.
-/// The web host should register its own per-user store instead.
+/// (DPAPI on Windows, the OS keychain on macOS/Linux when there is one); the file is owner-only (chmod 600) on
+/// macOS/Linux. The web host should register its own per-user store instead.
 /// </summary>
-public sealed class JsonFileConnectionStore : IClusterConnectionStore
+/// <remarks>
+/// Saving or deleting one connection leaves the others exactly as stored: their secrets are never read back and written
+/// again, so a keychain that is locked at that moment can't erase them. A file that can't be read (hand-edited, damaged)
+/// is moved aside, never overwritten, and the store starts empty.
+/// </remarks>
+public sealed class JsonFileConnectionStore(ISecretProtector secrets, TimeProvider time, string path) : IClusterConnectionStore
 {
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -16,22 +22,12 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
         Converters = { new JsonStringEnumConverter() },
     };
 
-    private readonly string _path;
-    private readonly ISecretProtector _secrets;
     private readonly SemaphoreSlim _lock = new(1, 1);
-
-    public JsonFileConnectionStore(string? path = null) : this(new FilePermissionSecretProtector(), path) { }
-
-    public JsonFileConnectionStore(ISecretProtector secrets, string? path = null)
-    {
-        _secrets = secrets;
-        _path = path ?? Path.Combine(GregorPaths.ConfigDir, "connections.json");
-    }
 
     public async Task<IReadOnlyList<ClusterConnection>> GetAllAsync(CancellationToken ct = default)
     {
         await _lock.WaitAsync(ct);
-        try { return await ReadAsync(ct); }
+        try { return (await ReadStoredAsync(ct)).Select(Reveal).ToList(); }
         finally { _lock.Release(); }
     }
 
@@ -43,8 +39,24 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
         await _lock.WaitAsync(ct);
         try
         {
-            var all = (await ReadAsync(ct)).Where(c => c.Id != connection.Id).Append(connection).ToList();
-            await WriteAsync(all, ct);
+            var all = await ReadStoredAsync(ct);
+            var stored = connection with
+            {
+                SaslPassword = connection.SaslPassword is null ? null : secrets.Protect(SaslKey(connection), connection.SaslPassword),
+                SchemaRegistryPassword = connection.SchemaRegistryPassword is null ? null
+                    : secrets.Protect(RegistryKey(connection), connection.SchemaRegistryPassword),
+            };
+            // An edited connection keeps its place in the list.
+            var index = all.FindIndex(c => c.Id == connection.Id);
+            var previous = index >= 0 ? all[index] : null;
+            var updated = index >= 0
+                ? all.Select((c, i) => i == index ? stored : c).Where((c, i) => c.Id != connection.Id || i == index).ToList()
+                : [.. all, stored];
+            await WriteAsync(updated, ct);
+
+            // A password that was cleared shouldn't linger in the keychain.
+            if (previous?.SaslPassword is not null && connection.SaslPassword is null) secrets.Remove(SaslKey(connection));
+            if (previous?.SchemaRegistryPassword is not null && connection.SchemaRegistryPassword is null) secrets.Remove(RegistryKey(connection));
         }
         finally { _lock.Release(); }
     }
@@ -54,13 +66,14 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
         await _lock.WaitAsync(ct);
         try
         {
-            var all = await ReadAsync(ct);
+            var all = await ReadStoredAsync(ct);
+            await WriteAsync(all.Where(c => c.Id != id).ToList(), ct);
+            // Only once the connection is gone from the file, so a failed write doesn't leave it without its secrets.
             foreach (var c in all.Where(c => c.Id == id))
             {
-                _secrets.Remove(SaslKey(c));
-                _secrets.Remove(RegistryKey(c));
+                if (c.SaslPassword is not null) secrets.Remove(SaslKey(c));
+                if (c.SchemaRegistryPassword is not null) secrets.Remove(RegistryKey(c));
             }
-            await WriteAsync(all.Where(c => c.Id != id).ToList(), ct);
         }
         finally { _lock.Release(); }
     }
@@ -68,39 +81,62 @@ public sealed class JsonFileConnectionStore : IClusterConnectionStore
     private static string SaslKey(ClusterConnection c) => $"{c.Id}/sasl";
     private static string RegistryKey(ClusterConnection c) => $"{c.Id}/schema-registry";
 
+    private ClusterConnection Reveal(ClusterConnection c) => c with
+    {
+        SaslPassword = c.SaslPassword is null ? null : TryUnprotect(SaslKey(c), c.SaslPassword),
+        SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : TryUnprotect(RegistryKey(c), c.SchemaRegistryPassword),
+    };
+
     // A secret that can't be read back (keychain locked, file moved to another OS) shouldn't make the whole list unreadable.
     private string? TryUnprotect(string key, string stored)
     {
-        try { return _secrets.Unprotect(key, stored); }
+        try { return secrets.Unprotect(key, stored); }
         catch { return null; }
     }
 
-    private async Task<List<ClusterConnection>> ReadAsync(CancellationToken ct)
+    /// <summary>The connections as stored: passwords are what <see cref="ISecretProtector.Protect"/> returned.</summary>
+    private async Task<List<ClusterConnection>> ReadStoredAsync(CancellationToken ct)
     {
-        if (!File.Exists(_path)) return [];
-        await using var stream = File.OpenRead(_path);
-        var stored = await JsonSerializer.DeserializeAsync<List<ClusterConnection>>(stream, Options, ct) ?? [];
-        return stored.Select(c => c with
+        if (!File.Exists(path)) return [];
+        var bytes = await File.ReadAllBytesAsync(path, ct);
+        List<ClusterConnection?>? stored;
+        bool missingIds;
+        try
         {
-            SaslPassword = c.SaslPassword is null ? null : TryUnprotect(SaslKey(c), c.SaslPassword),
-            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : TryUnprotect(RegistryKey(c), c.SchemaRegistryPassword),
-        }).ToList();
+            // Ids are generated when missing (a hand-written entry): note it, so the generated ids are kept.
+            missingIds = JsonNode.Parse(bytes) is JsonArray array && array.Any(e => e is JsonObject o && !o.ContainsKey(nameof(ClusterConnection.Id)));
+            stored = JsonSerializer.Deserialize<List<ClusterConnection?>>(bytes, Options);
+        }
+        catch (JsonException) { stored = null; missingIds = false; }
+
+        if (stored is null || stored.Any(c => c is null))
+        {
+            MoveAside();
+            return [];
+        }
+        var all = stored.Select(c => c!).ToList();
+        if (missingIds) await WriteAsync(all, ct);
+        return all;
+    }
+
+    /// <summary>Keeps an unreadable file for the user to fix or recover, as connections.json.unreadable-&lt;time&gt;.</summary>
+    private void MoveAside()
+    {
+        var target = $"{path}.unreadable-{time.GetUtcNow():yyyyMMdd-HHmmss}";
+        for (var n = 2; File.Exists(target); n++) target = $"{path}.unreadable-{time.GetUtcNow():yyyyMMdd-HHmmss}-{n}";
+        File.Move(path, target);
     }
 
     private async Task WriteAsync(List<ClusterConnection> all, CancellationToken ct)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var protectedAll = all.Select(c => c with
-        {
-            SaslPassword = c.SaslPassword is null ? null : _secrets.Protect(SaslKey(c), c.SaslPassword),
-            SchemaRegistryPassword = c.SchemaRegistryPassword is null ? null : _secrets.Protect(RegistryKey(c), c.SchemaRegistryPassword),
-        }).ToList();
-
-        var tmp = _path + ".tmp";
-        await using (var stream = File.Create(tmp))
-            await JsonSerializer.SerializeAsync(stream, protectedAll, Options, ct);
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-        File.Move(tmp, _path, overwrite: true);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var tmp = path + ".tmp";
+        File.Delete(tmp);
+        // Owner-only from the moment it exists: it may hold passwords.
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        await using (var stream = new FileStream(tmp, options))
+            await JsonSerializer.SerializeAsync(stream, all, Options, ct);
+        File.Move(tmp, path, overwrite: true);
     }
 }

@@ -19,6 +19,24 @@ public static class SecretProtector
     }
 }
 
+/// <summary>
+/// A secret kept in the connections file as itself (no keychain, or the keychain failed). Marked, so a password that
+/// happens to start like a keychain reference ("keychain:…") is never taken for one. Values from before the marker are
+/// read as they are.
+/// </summary>
+internal static class PlainSecret
+{
+    private const string Prefix = "plain:";
+
+    public static string Wrap(string plaintext) => Prefix + plaintext;
+
+    public static bool TryUnwrap(string stored, out string plaintext)
+    {
+        plaintext = stored.StartsWith(Prefix, StringComparison.Ordinal) ? stored[Prefix.Length..] : stored;
+        return stored.StartsWith(Prefix, StringComparison.Ordinal);
+    }
+}
+
 /// <summary>Windows: DPAPI, bound to the current user account. Stored as "dpapi:&lt;base64&gt;".</summary>
 internal sealed class DpapiSecretProtector : ISecretProtector
 {
@@ -33,6 +51,7 @@ internal sealed class DpapiSecretProtector : ISecretProtector
 
     public string Unprotect(string key, string stored)
     {
+        if (PlainSecret.TryUnwrap(stored, out var plain)) return plain; // e.g. a file brought over from Linux
         if (!stored.StartsWith(Prefix, StringComparison.Ordinal)) return stored; // legacy plain value
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("This password was encrypted on Windows; enter it again.");
         return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(stored[Prefix.Length..]), Entropy, DataProtectionScope.CurrentUser));
@@ -56,8 +75,11 @@ internal sealed class MacKeychainSecretProtector : ISecretProtector
 
     public string Unprotect(string key, string stored)
         => stored.StartsWith(Prefix, StringComparison.Ordinal)
-            ? SecretProcess.Run("security", ["find-generic-password", "-s", Service, "-a", stored[Prefix.Length..], "-w"]).TrimEnd('\n')
+            ? WithoutFinalNewline(SecretProcess.Run("security", ["find-generic-password", "-s", Service, "-a", stored[Prefix.Length..], "-w"]))
             : stored;
+
+    // `security -w` ends its output with one newline; a password's own trailing newlines are part of it.
+    private static string WithoutFinalNewline(string s) => s.EndsWith('\n') ? s[..^1] : s;
 
     public void Remove(string key)
     {
@@ -101,18 +123,26 @@ internal sealed class FallbackSecretProtector(ISecretProtector inner) : ISecretP
     public string Protect(string key, string plaintext)
     {
         try { return inner.Protect(key, plaintext); }
-        catch { return plaintext; }
+        catch { return PlainSecret.Wrap(plaintext); }
     }
 
-    public string Unprotect(string key, string stored) => inner.Unprotect(key, stored);
-    public void Remove(string key) => inner.Remove(key);
+    public string Unprotect(string key, string stored)
+        => PlainSecret.TryUnwrap(stored, out var plain) ? plain : inner.Unprotect(key, stored);
+
+    // The connection is already gone from the file: a keychain that can't be reached now leaves an unused entry behind,
+    // which is better than reporting a delete that did happen as failed.
+    public void Remove(string key)
+    {
+        try { inner.Remove(key); }
+        catch { }
+    }
 }
 
 /// <summary>No keychain: values stay as-is; the connections file is readable by the owner only (chmod 600).</summary>
 internal sealed class FilePermissionSecretProtector : ISecretProtector
 {
-    public string Protect(string key, string plaintext) => plaintext;
-    public string Unprotect(string key, string stored) => stored;
+    public string Protect(string key, string plaintext) => PlainSecret.Wrap(plaintext);
+    public string Unprotect(string key, string stored) => PlainSecret.TryUnwrap(stored, out var plain) ? plain : stored;
     public void Remove(string key) { }
 }
 
@@ -140,15 +170,5 @@ internal static class SecretProcess
         if (!p.WaitForExit(10_000)) { p.Kill(); throw new TimeoutException($"{file} timed out"); }
         if (p.ExitCode != 0) throw new InvalidOperationException($"{file} failed ({p.ExitCode}): {error.Trim()}");
         return output;
-    }
-}
-
-/// <summary>Test helper: whether the Secret Service holds a Gregor secret for this key.</summary>
-public static class SecretToolProbe
-{
-    public static bool Has(string key)
-    {
-        try { return SecretProcess.Run("secret-tool", ["lookup", "service", "gregor", "account", key]).Length > 0; }
-        catch { return false; }
     }
 }
