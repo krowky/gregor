@@ -11,6 +11,18 @@ public class PlainPayloadTests
     private const int MaxDisplayBytes = 64 * 1024;
     private static readonly PayloadDecoder Decoder = new();
 
+    [Theory]
+    [InlineData("""{"x":"\uD800"}""")]  // lone high surrogate, escaped: parses, but can't be written back
+    [InlineData("""{"x":"\uDC00"}""")]  // lone low surrogate
+    [InlineData("""["\uD800A"]""")]
+    public void Json_the_parser_accepts_but_cannot_write_is_shown_as_is(string json)
+    {
+        // Selecting such a message (and Copy value, Re-send) reads Display: it must not throw.
+        var decoded = Decoder.Decode(Encoding.UTF8.GetBytes(json));
+        Assert.Equal(PayloadFormat.Json, decoded.Format);
+        Assert.Equal(json, decoded.Display);
+    }
+
     [Fact]
     public void Arbitrary_bytes_never_throw()
         => Gen.Byte.Array[0, 400].Sample(bytes => { Decoder.Decode(bytes); }, iter: 20_000);

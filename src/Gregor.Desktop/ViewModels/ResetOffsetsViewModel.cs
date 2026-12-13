@@ -91,7 +91,8 @@ public partial class ResetOffsetsViewModel : ObservableObject
     public bool IsEditing => !IsDone;
     public string PreviewTitle => IsDone ? "APPLIED" : "PREVIEW";
 
-    [ObservableProperty][NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(UndoCommand))] private bool _isApplying;
+    /// <summary>A reset or Undo is on its way to the broker: the dialog can't be closed until it answers.</summary>
+    [ObservableProperty][NotifyCanExecuteChangedFor(nameof(ApplyCommand), nameof(UndoCommand), nameof(CloseCommand))] private bool _isApplying;
     [ObservableProperty] private string _doneText = "";
     [ObservableProperty][NotifyCanExecuteChangedFor(nameof(UndoCommand))] private bool _canUndo;
 
@@ -103,17 +104,37 @@ public partial class ResetOffsetsViewModel : ObservableObject
     partial void OnShiftTextChanged(string value) => _ = RefreshPreviewAsync(debounce: true);
     partial void OnSelectedPartitionIndexChanged(int value) => _ = RefreshPreviewAsync();
 
-    private ResetOffsetsRequest BuildRequest() => new()
+    /// <summary>
+    /// The reset the inputs ask for, or why they can't be read. Nothing is guessed: a typo such as <c>12345O</c> must not
+    /// turn into offset 0, nor an unreadable time into "now".
+    /// </summary>
+    private (ResetOffsetsRequest? Request, string? Problem) BuildRequest()
     {
-        ClusterId = _connection.Id,
-        GroupId = GroupId,
-        Topic = Topic,
-        Strategy = Strategy,
-        Offset = long.TryParse(OffsetText, out var o) ? o : 0,
-        Timestamp = DateTimeOffset.TryParse(TimeText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null,
-        Shift = long.TryParse(ShiftText, out var sh) ? sh : 0,
-        Partitions = SelectedPartitionIndex > 0 ? [_partitionIds[SelectedPartitionIndex - 1]] : null,
-    };
+        var request = new ResetOffsetsRequest
+        {
+            ClusterId = _connection.Id,
+            GroupId = GroupId,
+            Topic = Topic,
+            Strategy = Strategy,
+            Partitions = SelectedPartitionIndex > 0 ? [_partitionIds[SelectedPartitionIndex - 1]] : null,
+        };
+        return Strategy switch
+        {
+            ResetStrategy.ToOffset => TryParseLong(OffsetText) is >= 0 and var o
+                ? (request with { Offset = o }, null)
+                : (null, "Enter the offset as a whole number, 0 or more."),
+            ResetStrategy.ShiftBy => TryParseLong(ShiftText) is { } sh
+                ? (request with { Shift = sh }, null)
+                : (null, "Enter the shift as a whole number: negative re-processes, positive skips."),
+            ResetStrategy.ToTimestamp => DateTimeOffset.TryParse(TimeText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t)
+                ? (request with { Timestamp = t }, null)
+                : (null, "Enter the time as yyyy-MM-dd HH:mm (UTC)."),
+            _ => (request, null),
+        };
+    }
+
+    private static long? TryParseLong(string text)
+        => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : null;
 
     /// <param name="debounce">Wait for typing to pause first.</param>
     /// <param name="keepError">Keep the message on screen (why Apply failed) instead of clearing it.</param>
@@ -129,9 +150,18 @@ public partial class ResetOffsetsViewModel : ObservableObject
         {
             if (debounce) await Task.Delay(TimeSpan.FromMilliseconds(350), _time, cts.Token);
             if (IsDone || IsApplying) return; // applying started while the debounce was waiting
+            var (request, problem) = BuildRequest();
+            if (request is null)
+            {
+                // No preview, so Apply stays disabled (IsPreviewOutdated stays true) until the input can be read.
+                Preview = null;
+                Rows.Clear();
+                Error = keepError && Error is { } previous ? $"{previous}\n{problem}" : problem;
+                return;
+            }
             IsLoading = true;
             if (!keepError) Error = null;
-            var preview = await _clusters.PreviewResetAsync(BuildRequest(), cts.Token);
+            var preview = await _clusters.PreviewResetAsync(request, cts.Token);
             // Drop answers that are out of date, or that arrive after the reset was applied: the APPLIED table must keep
             // showing exactly what was written.
             if (cts.IsCancellationRequested || IsDone) return;
@@ -157,7 +187,8 @@ public partial class ResetOffsetsViewModel : ObservableObject
         Error = null;
         try
         {
-            _result = await _clusters.ApplyResetAsync(BuildRequest(), Preview!);
+            // Apply is only enabled for a preview of the current inputs, so they can be read.
+            _result = await _clusters.ApplyResetAsync(BuildRequest().Request!, Preview!);
             IsDone = true;
             CanUndo = true;
             DoneText = $"Offsets of {GroupId} on {Topic} were reset at {_result.AppliedAt:HH:mm:ss} UTC. " + WherePreviousOffsetsAre(_result);
@@ -182,8 +213,10 @@ public partial class ResetOffsetsViewModel : ObservableObject
 
     private static string WherePreviousOffsetsAre(ResetResult r) => r.AuditLogError is null
         ? $"The previous offsets are in the audit log ({r.AuditLogPath})."
-        : $"The audit log couldn't be written ({r.AuditLogError}). The previous offsets were "
-          + string.Join(", ", r.PreviousOffsets.OrderBy(p => p.Key).Select(p => $"partition {p.Key}: {(p.Value < 0 ? "none" : p.Value)}")) + ".";
+        : $"The audit log couldn't be written ({r.AuditLogError}). The previous offsets were {ListOffsets(r.PreviousOffsets)}.";
+
+    private static string ListOffsets(IReadOnlyDictionary<int, long> offsets)
+        => string.Join(", ", offsets.OrderBy(p => p.Key).Select(p => $"partition {p.Key}: {(p.Value < 0 ? "none" : p.Value)}"));
 
     private bool CanRunUndo() => CanUndo && !IsApplying;
 
@@ -200,7 +233,23 @@ public partial class ResetOffsetsViewModel : ObservableObject
                 ClusterId = _connection.Id, GroupId = GroupId, Topic = Topic,
                 Strategy = ResetStrategy.Explicit, Offsets = _result.PreviousOffsets,
             };
-            await _clusters.ApplyResetAsync(undo, await _clusters.PreviewResetAsync(undo));
+            var preview = await _clusters.PreviewResetAsync(undo);
+            // Undo puts back the offsets from before the reset. If a consumer has committed since, that would silently
+            // overwrite its progress, so each partition must still be where the reset left it (or, after a reset that
+            // failed part way, where it was before). Core re-checks that nothing changes between this preview and Undo.
+            var written = _result.Applied.Rows.ToDictionary(r => r.Partition, r => r.New);
+            var moved = preview.Rows
+                .Where(r => r.Current != written.GetValueOrDefault(r.Partition, r.Current) && r.Current != _result.PreviousOffsets[r.Partition])
+                .ToList();
+            if (moved.Count > 0)
+            {
+                Error = "Undo refused: the offsets moved after the reset ("
+                        + string.Join(", ", moved.Select(r => $"partition {r.Partition} is now at {(r.Current < 0 ? "none" : r.Current)}, the reset wrote {written[r.Partition]}"))
+                        + "), so a consumer has committed since, and Undo would overwrite its progress. To go back anyway, reset to "
+                        + ListOffsets(_result.PreviousOffsets) + ".";
+                return;
+            }
+            await _clusters.ApplyResetAsync(undo, preview);
             CanUndo = false;
             DoneText = "Undone: the previous offsets are back.";
         }
@@ -208,6 +257,9 @@ public partial class ResetOffsetsViewModel : ObservableObject
         finally { IsApplying = false; }
     }
 
-    [RelayCommand]
+    /// <summary>Not while a write is on its way: its result, and Undo, would be lost with the dialog.</summary>
+    public bool CanClose => !IsApplying;
+
+    [RelayCommand(CanExecute = nameof(CanClose))]
     private void Close() => CloseRequested?.Invoke(IsDone);
 }

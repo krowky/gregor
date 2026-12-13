@@ -18,6 +18,8 @@ public partial class MainWindowViewModel : ObservableObject
     private readonly IClusterService _clusters;
     private readonly IDialogService _dialogs;
     private List<TopicInfo> _allTopics = [];
+    /// <summary>Owns the connection test and topic loads of the selected cluster; cancelled when the selection changes.</summary>
+    private CancellationTokenSource _connectCts = new();
     private bool _suppressTopicOpen;
 
     public MainWindowViewModel(
@@ -83,7 +85,7 @@ public partial class MainWindowViewModel : ObservableObject
         if (IsGroupsPage) await Groups.LoadAsync();
         else
         {
-            await LoadTopicsAsync();
+            await RefreshTopicsAsync();
             if (Messages.BrowseCommand.CanExecute(null)) await Messages.BrowseCommand.ExecuteAsync(null);
         }
     }
@@ -93,9 +95,19 @@ public partial class MainWindowViewModel : ObservableObject
     [ObservableProperty] private bool _isConnected;
     [ObservableProperty] private bool _connectionFailed;
 
+    /// <summary>Loads the saved connections. Never throws: startup doesn't wait for it, so a failure goes on screen.</summary>
     public async Task InitializeAsync()
     {
-        foreach (var c in await _connections.GetAllAsync()) Connections.Add(c);
+        try
+        {
+            foreach (var c in await _connections.GetAllAsync()) Connections.Add(c);
+        }
+        catch (Exception ex)
+        {
+            ConnectionStatus = $"Couldn't read the saved connections: {ex.Message}";
+            ConnectionFailed = true;
+            return;
+        }
         OnPropertyChanged(nameof(HasConnections));
         SelectedConnection = Connections.FirstOrDefault();
     }
@@ -130,8 +142,7 @@ public partial class MainWindowViewModel : ObservableObject
     private async Task AddConnectionAsync()
     {
         var created = await _dialogs.EditConnectionAsync(null);
-        if (created is null) return;
-        await _connections.SaveAsync(created);
+        if (created is null || !await TrySaveAsync(created)) return;
         Connections.Add(created);
         OnPropertyChanged(nameof(HasConnections));
         SelectedConnection = created;
@@ -142,18 +153,47 @@ public partial class MainWindowViewModel : ObservableObject
     {
         if (SelectedConnection is not { } current) return;
         var edited = await _dialogs.EditConnectionAsync(current);
-        if (edited is null) return;
-        await _connections.SaveAsync(edited);
+        if (edited is null || !await TrySaveAsync(edited)) return;
         var index = Connections.IndexOf(current);
         Connections[index] = edited;
         SelectedConnection = edited;
     }
 
+    private async Task<bool> TrySaveAsync(ClusterConnection connection)
+    {
+        try
+        {
+            await _connections.SaveAsync(connection);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ConnectionStatus = $"Couldn't save {connection.Name}: {ex.Message}";
+            ConnectionFailed = true;
+            return false;
+        }
+    }
+
     [RelayCommand]
-    private async Task RefreshTopicsAsync() => await LoadTopicsAsync();
+    private async Task RefreshTopicsAsync()
+    {
+        if (SelectedConnection is not { } conn) return;
+        var ct = _connectCts.Token;
+        try { await LoadTopicsAsync(conn, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            ConnectionStatus = $"Can't load topics from {conn.BootstrapServers}: {ex.Message}";
+            ConnectionFailed = true;
+        }
+        catch (Exception) { } // for a cluster no longer selected
+    }
 
     private async Task ConnectAsync()
     {
+        // Whatever the previous cluster still has on its way must not land on this one's screen.
+        _connectCts.Cancel();
+        _connectCts = new CancellationTokenSource();
+        var ct = _connectCts.Token;
         Topics.Clear();
         _allTopics = [];
         TopicCount = 0;
@@ -169,11 +209,13 @@ public partial class MainWindowViewModel : ObservableObject
         ConnectionFailed = false;
         try
         {
-            var brokers = await _clusters.TestConnectionAsync(conn);
+            var brokers = await _clusters.TestConnectionAsync(conn, ct);
+            if (ct.IsCancellationRequested) return;
             ConnectionStatus = $"Connected · {brokers} broker{(brokers == 1 ? "" : "s")}";
             IsConnected = true;
-            await LoadTopicsAsync();
+            await LoadTopicsAsync(conn, ct);
         }
+        catch (Exception) when (ct.IsCancellationRequested) { } // another cluster was selected meanwhile
         catch (Exception ex)
         {
             ConnectionStatus = $"Can't reach {conn.BootstrapServers}: {ex.Message}";
@@ -181,10 +223,12 @@ public partial class MainWindowViewModel : ObservableObject
         }
     }
 
-    private async Task LoadTopicsAsync()
+    /// <summary>Shows <paramref name="conn"/>'s topics, unless another cluster was selected while they loaded.</summary>
+    private async Task LoadTopicsAsync(ClusterConnection conn, CancellationToken ct)
     {
-        if (SelectedConnection is not { } conn) return;
-        _allTopics = (await _clusters.GetTopicsAsync(conn.Id)).ToList();
+        var topics = await _clusters.GetTopicsAsync(conn.Id, ct: ct);
+        if (ct.IsCancellationRequested) return;
+        _allTopics = topics.ToList();
         TopicCount = _allTopics.Count;
         ApplyTopicSearch();
     }

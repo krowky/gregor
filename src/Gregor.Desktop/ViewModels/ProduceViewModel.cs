@@ -154,7 +154,8 @@ public partial class ProduceViewModel : ObservableObject
                 : IsValueUnchanged && _original!.ValueBytes is null ? "unchanged: none (a tombstone)"
                 : IsValueUnchanged ? $"unchanged, original bytes ({_original!.ValueBytes!.Length:N0} bytes{(_schemaId is int id ? $", schema {id}" : "")})"
                 : _schemaId is int sid ? $"edited, encoded with schema {sid}"
-                : $"{(Value ?? "").Length:N0} characters{(HasValueWarning ? ", not valid JSON: sent as plain text" : "")}")}";
+                : string.IsNullOrEmpty(Value) ? "empty (0 bytes)"
+                : $"{Value.Length:N0} characters{(HasValueWarning ? ", not valid JSON: sent as plain text" : "")}")}";
         IsReviewing = true;
     }
 
@@ -171,7 +172,9 @@ public partial class ProduceViewModel : ObservableObject
         try
         {
             var request = new ProduceRequest(_connection.Id, Topic.Trim(), string.IsNullOrEmpty(Key) ? null : Key,
-                IsRawValue || (IsValueUnchanged && _original!.ValueBytes is null) ? null : Value, null, Partition)
+                // Only an unchanged tombstone is sent without a value: a value box left empty is an empty value, since a
+                // missing one would delete the key on a compacted topic.
+                IsRawValue || (IsValueUnchanged && _original!.ValueBytes is null) ? null : Value ?? "", null, Partition)
             {
                 RawKey = IsKeyUnchanged ? _original!.KeyBytes : null,
                 RawValue = _rawValue ?? (IsValueUnchanged ? _original!.ValueBytes : null),

@@ -137,7 +137,9 @@ public sealed record DecodedPayload(PayloadFormat Format, string Text, int? Sche
                 using var doc = System.Text.Json.JsonDocument.Parse(Text);
                 return System.Text.Json.JsonSerializer.Serialize(doc.RootElement, Pretty);
             }
-            catch (System.Text.Json.JsonException) { return Text; }
+            // Not only JsonException: JSON the parser accepts can still fail to write, e.g. an escaped lone surrogate
+            // ("\uD800") throws InvalidOperationException. The payload is someone else's, so any failure shows it as is.
+            catch (Exception) { return Text; }
         }
     }
 

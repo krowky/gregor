@@ -36,6 +36,8 @@ internal sealed class FakeCluster(Dictionary<int, (long Low, long High)> partiti
     /// <summary>The preview of the last reset that was really written (Undo excluded).</summary>
     public ResetPreview? Applied { get; private set; }
     public int Undos { get; private set; }
+    /// <summary>What the last reset (Undo excluded) reported, also when it was only partly applied.</summary>
+    public ResetResult? LastResult { get; private set; }
     /// <summary>The reason the last reset (Undo excluded) was refused or failed, until the next one is sent.</summary>
     public string? ApplyFailure { get; private set; }
     public void ForgetApplyFailure() => ApplyFailure = null;
@@ -88,10 +90,10 @@ internal sealed class FakeCluster(Dictionary<int, (long Low, long High)> partiti
             if (row.New < 0) Committed.Remove(row.Partition);
             else Committed[row.Partition] = row.New;
         }
+        var result = new ResetResult(confirmed, changed.ToDictionary(r => r.Partition, r => r.Current), DateTimeOffset.UnixEpoch, "reset-audit.log");
         if (call.Request.Strategy == ResetStrategy.Explicit) Undos++;
-        else Applied = confirmed;
-        answer.SetResult(new ResetResult(confirmed, changed.ToDictionary(r => r.Partition, r => r.Current),
-            DateTimeOffset.UnixEpoch, "reset-audit.log"));
+        else (Applied, LastResult) = (confirmed, result);
+        answer.SetResult(result);
     }
 
     /// <summary>A reset (Undo excluded) written but not answered: some partitions changed, then the request failed.</summary>
@@ -108,8 +110,8 @@ internal sealed class FakeCluster(Dictionary<int, (long Low, long High)> partiti
             if (first.New < 0) Committed.Remove(first.Partition);
             else Committed[first.Partition] = first.New;
         }
-        if (call.Request.Strategy != ResetStrategy.Explicit) PartlyApplied = true;
         var result = new ResetResult(call.Confirmed, changed.ToDictionary(r => r.Partition, r => r.Current), DateTimeOffset.UnixEpoch, "reset-audit.log");
+        if (call.Request.Strategy != ResetStrategy.Explicit) (PartlyApplied, LastResult) = (true, result);
         answer.SetException(new ResetPartlyAppliedException("The reset failed and may have been partly applied.", result, new TimeoutException("Request timed out")));
     }
 
