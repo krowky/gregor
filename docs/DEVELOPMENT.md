@@ -44,7 +44,8 @@ active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallb
 `GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
 
 CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` and `Gregor.Desktop.Tests` on every pull request and push to
-`main`. E2E and screenshots need the local cluster and a look at the output, so they stay manual.
+`main`, and runs `Gregor.Core.Tests` once more with `TZ=America/New_York`, because the runners are in UTC and would hide
+code that reads a zone-less timestamp in the computer's own zone. E2E and screenshots need the local cluster and a look at the output, so they stay manual.
 
 ### Core property tests
 
