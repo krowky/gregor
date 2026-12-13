@@ -33,6 +33,7 @@ export PODMAN_COMPOSE_PROVIDER=podman-compose
 ```bash
 dotnet test --project tests/Gregor.Core.Tests    # unit + property tests for Core, no broker needed (~10 s)
 dotnet test --project tests/Gregor.Desktop.Tests # property tests for ViewModels, no broker, no window (~2 s)
+dotnet test --project tests/Gregor.Api.Tests     # the API in-process: stays local, returns no secrets (~2 s)
 podman compose up -d
 dotnet run --project tests/Gregor.E2E            # reseeds test data, then ~50 end-to-end checks
 dotnet run --project tests/Gregor.Screenshots    # renders every screen headlessly → ./screenshots
@@ -43,7 +44,7 @@ paging, Browse unconsumed, produce, exact and edited re-send, consumer-group lag
 active group, undo, audit), Schema Registry Avro / Protobuf / JSON Schema, fallback without a registry. Set
 `GREGOR_TEST_KEYRING=1` inside a desktop session to also test the Linux keychain. The screenshot runner uses its own config folder (`GREGOR_CONFIG_DIR`), never your saved connections.
 
-CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests` and `Gregor.Desktop.Tests` on every pull request and push to
+CI (`.github/workflows/ci.yml`) builds everything and runs `Gregor.Core.Tests`, `Gregor.Desktop.Tests` and `Gregor.Api.Tests` on every pull request and push to
 `main`, and runs `Gregor.Core.Tests` once more with `TZ=America/New_York`, because the runners are in UTC and would hide
 code that reads a zone-less timestamp in the computer's own zone. E2E and screenshots need the local cluster and a look at the output, so they stay manual.
 
@@ -170,6 +171,7 @@ src/
 tests/
   Gregor.Core.Tests   unit + property tests for Core (no broker)
   Gregor.Desktop.Tests  property tests for ViewModels (no broker, no window)
+  Gregor.Api.Tests    the API in-process (WebApplicationFactory): local-only, no secrets returned
   Gregor.E2E          end-to-end checks against the compose.yaml cluster
   Gregor.Screenshots  headless renders of every screen
 scripts/seed-test-data.sh

@@ -12,6 +12,7 @@ Developer docs: `docs/DEVELOPMENT.md`; releasing: `docs/RELEASING.md`.
 - `tests/Gregor.Core.Tests`: fast unit and property (fuzz-style) tests for Core, no broker needed (xUnit v3, CsCheck).
 - `tests/Gregor.Desktop.Tests`: stateful property tests for ViewModels (random actions, reordered server answers,
   fake clock), no broker, no window.
+- `tests/Gregor.Api.Tests`: the API in-process (WebApplicationFactory): local-only checks, no secrets returned.
 - `tests/Gregor.E2E`: end-to-end checks against the `compose.yaml` cluster (Podman). Reseeds its own data.
 - `tests/Gregor.Screenshots`: renders every screen headlessly into `./screenshots`, and drives some flows and keys.
 
@@ -46,6 +47,7 @@ podman compose up -d            # Kafka :9092 + Schema Registry :8081 (needs a c
 dotnet build
 dotnet test --project tests/Gregor.Core.Tests  # unit + property tests, no broker (about 10 s)
 dotnet test --project tests/Gregor.Desktop.Tests  # ViewModel property tests, no broker (a few seconds)
+dotnet test --project tests/Gregor.Api.Tests      # API in-process, no broker (a few seconds)
 dotnet run --project tests/Gregor.E2E          # expect "N passed, 0 failed" (about 50)
 dotnet run --project tests/Gregor.Screenshots  # then look at the PNGs for UI changes
 ```
@@ -80,5 +82,6 @@ from `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj`.
   `CultureInfo.InvariantCulture`. Mind the timezone too: CI runs Core tests a second time in `America/New_York`.
 - Web UI planned in **React** (Vite, TypeScript, TanStack Query/Virtual, Monaco) on top of `Gregor.Api`, but only
   after the owner has used the desktop app for a while. `Gregor.Api` needs auth and per-cluster permissions before it's
-  exposed beyond localhost, and a filter sandbox that one large built-in allocation can't get past (issue #17).
+  exposed beyond localhost (until then it binds to loopback in code, accepts only localhost host names and refuses
+  hub connections from other web pages: `LocalOnly.cs`), and a filter sandbox that one large built-in allocation can't get past (issue #17).
 - Not yet built: editing Protobuf values, creating/deleting topics, ACLs, Kafka Connect.

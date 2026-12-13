@@ -1,4 +1,4 @@
-# Builds everything and runs the Core and Desktop unit + property tests on every pull request and every push to main.
+# Builds everything and runs the Core, Desktop and API tests on every pull request and every push to main.
 # The result shows on the pull request as a check (green tick or red cross) before you merge.
 # E2E tests need the compose.yaml Kafka cluster (podman compose up -d), so they still run locally (see docs/DEVELOPMENT.md).
 name: CI
@@ -37,6 +37,8 @@ jobs:
         run: dotnet test --project tests/Gregor.Core.Tests --no-build
       - name: Desktop tests
         run: dotnet test --project tests/Gregor.Desktop.Tests --no-build
+      - name: API tests
+        run: dotnet test --project tests/Gregor.Api.Tests --no-build
       # Timestamps without a zone must mean UTC whatever the computer's zone is; UTC runners can't tell.
       - name: Core tests in another timezone
         run: dotnet test --project tests/Gregor.Core.Tests --no-build
