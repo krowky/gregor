@@ -32,6 +32,8 @@ public sealed class AvaloniaDialogService(Func<Window?> owner, Func<ConnectionEd
     {
         var dialog = new ProduceDialog { DataContext = vm };
         vm.CloseRequested += result => dialog.Close(result);
+        // The window's own close button too: closing during a send would hide whether the message went out.
+        dialog.Closing += (_, e) => { if (vm.IsSending) e.Cancel = true; };
         return owner() is { } w ? await dialog.ShowDialog<ProduceResult?>(w) : null;
     }
 
@@ -39,6 +41,8 @@ public sealed class AvaloniaDialogService(Func<Window?> owner, Func<ConnectionEd
     {
         var dialog = new ResetOffsetsDialog { DataContext = vm };
         vm.CloseRequested += changed => dialog.Close(changed);
+        // The window's own close button too: closing during Apply or Undo would lose its result and the Undo button.
+        dialog.Closing += (_, e) => { if (!vm.CanClose) e.Cancel = true; };
         _ = vm.InitializeAsync();
         return owner() is { } w && await dialog.ShowDialog<bool>(w);
     }

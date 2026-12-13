@@ -140,7 +140,16 @@ public class ResetOffsetsDialogTests
             };
             Cluster.OnApply = (request, confirmed) =>
             {
-                if (request.Strategy == ResetStrategy.Explicit) return; // Undo
+                if (request.Strategy == ResetStrategy.Explicit)
+                {
+                    // Undo may only put back partitions that are still where the reset left them (or, after a partial
+                    // reset, where they were before): anything else is a later commit that Undo would overwrite.
+                    var last = Cluster.LastResult!;
+                    var written = last.Applied.Rows.ToDictionary(r => r.Partition, r => r.New);
+                    foreach (var row in confirmed.Rows.Where(r => r.Current != written[r.Partition] && r.Current != last.PreviousOffsets[r.Partition]))
+                        Violations.Add($"Undo overwrites a commit made after the reset (partition {row.Partition} is at {row.Current}, the reset wrote {written[row.Partition]}).");
+                    return;
+                }
                 if (!string.Equals(Vm.ConfirmText.Trim(), Group, StringComparison.Ordinal))
                     Violations.Add($"Applied without typing the group name (typed '{Vm.ConfirmText}').");
                 if (!confirmed.CanApply)
@@ -159,6 +168,10 @@ public class ResetOffsetsDialogTests
                 Violations.Add("The table doesn't show the current preview.");
             if (Vm.Preview?.Blocker is not null && Vm.ApplyCommand.CanExecute(null))
                 Violations.Add("Apply is enabled while the group has active members.");
+            if (CurrentInputs(Vm) is null && Vm.ApplyCommand.CanExecute(null))
+                Violations.Add($"Apply is enabled while the input can't be read ({Vm.Strategy}: '{Vm.OffsetText}' / '{Vm.ShiftText}' / '{Vm.TimeText}').");
+            if (Vm.IsApplying && Vm.CloseCommand.CanExecute(null))
+                Violations.Add("The dialog can be closed while a reset or Undo is on its way.");
             if (Cluster.Applied is not null && !(Vm.IsDone && ReferenceEquals(Vm.Preview, Cluster.Applied)))
                 Violations.Add("After a reset was written, the dialog doesn't show exactly what was applied.");
             if (Cluster.PartlyApplied && Cluster.Undos == 0 && !Vm.IsApplying && !(Vm.IsDone && Vm.CanUndo))
@@ -172,19 +185,29 @@ public class ResetOffsetsDialogTests
         }
     }
 
-    /// <summary>The request the dialog's inputs stand for (same parsing as the dialog).</summary>
-    private static ResetOffsetsRequest CurrentInputs(ResetOffsetsViewModel vm) => new()
+    /// <summary>The request the dialog's inputs stand for, or null when the input the strategy uses can't be read.</summary>
+    private static ResetOffsetsRequest? CurrentInputs(ResetOffsetsViewModel vm)
     {
-        ClusterId = Guid.Empty, GroupId = Group, Topic = Topic, Strategy = vm.Strategy,
-        Offset = long.TryParse(vm.OffsetText, out var o) ? o : 0,
-        Timestamp = DateTimeOffset.TryParse(vm.TimeText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null,
-        Shift = long.TryParse(vm.ShiftText, out var sh) ? sh : 0,
-        Partitions = vm.SelectedPartitionIndex > 0 ? [PartitionIds[vm.SelectedPartitionIndex - 1]] : null,
-    };
+        long? Long(string text) => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : null;
+        DateTimeOffset? time = DateTimeOffset.TryParse(vm.TimeText, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var t) ? t : null;
+        var valid = vm.Strategy switch
+        {
+            ResetStrategy.ToOffset => Long(vm.OffsetText) is >= 0,
+            ResetStrategy.ShiftBy => Long(vm.ShiftText) is not null,
+            ResetStrategy.ToTimestamp => time is not null,
+            _ => true,
+        };
+        return valid ? new()
+        {
+            ClusterId = Guid.Empty, GroupId = Group, Topic = Topic, Strategy = vm.Strategy,
+            Offset = Long(vm.OffsetText), Timestamp = time, Shift = Long(vm.ShiftText),
+            Partitions = vm.SelectedPartitionIndex > 0 ? [PartitionIds[vm.SelectedPartitionIndex - 1]] : null,
+        } : null;
+    }
 
     /// <summary>Whether two requests ask for the same reset (only the fields the strategy uses count).</summary>
-    private static bool SameTarget(ResetOffsetsRequest a, ResetOffsetsRequest b)
-        => a.Strategy == b.Strategy
+    private static bool SameTarget(ResetOffsetsRequest? a, ResetOffsetsRequest? b)
+        => a is not null && b is not null && a.Strategy == b.Strategy
         && (a.Partitions ?? PartitionIds).SequenceEqual(b.Partitions ?? PartitionIds)
         && a.Strategy switch
         {
@@ -224,6 +247,8 @@ public class ResetOffsetsDialogTests
             s.CheckInvariants("settling");
         }
 
+        if (!s.Vm.IsDone && CurrentInputs(s.Vm) is null && s.Vm.Error is null)
+            s.Violations.Add("The input can't be read but the dialog doesn't say so.");
         if (!s.Vm.IsDone && s.Vm.Error is null)
         {
             if (s.Vm.IsLoading) s.Violations.Add("Still loading after everything settled.");
@@ -258,6 +283,16 @@ public class ResetOffsetsDialogTests
     public void A_refused_reset_keeps_saying_why()
         => Run([new AnswerPreview(0), new TypeConfirmation(Group), new OtherConsumerCommits(0, 75), new ClickApply(),
             new AnswerApply(0), new AnswerPreview(0)]);
+
+    [Fact]
+    public void Undo_does_not_overwrite_a_commit_made_after_the_reset()
+        => Run([new AnswerPreview(0), new TypeConfirmation(Group), new SetStrategy(ResetStrategy.Earliest), new AnswerPreview(0),
+            new ClickApply(), new AnswerApply(0), new OtherConsumerCommits(0, 75), new ClickUndo(), new AnswerPreview(0)]);
+
+    [Fact]
+    public void An_offset_that_cannot_be_read_is_not_taken_as_zero()
+        => Run([new SetStrategy(ResetStrategy.ToOffset), new TypeOffset("abc"), new Wait(350), new AnswerPreview(0), new AnswerPreview(0),
+            new TypeConfirmation(Group)]);
 
     [Fact]
     public void Safeguards_hold_for_any_sequence_of_actions_answers_and_timing()

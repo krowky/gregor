@@ -161,7 +161,7 @@ public class ProduceDialogTests
             var keyUnchanged = _original is not null && Vm.Key == _shown.Key;
             var valueUnchanged = _original is not null && Vm.Value == _shown.Value;
             var headersUnchanged = _original is not null && Vm.HeadersText == _shown.Headers;
-            _expected.Add(new ProduceRequest(Cluster.Id, Vm.Topic.Trim(), string.IsNullOrEmpty(Vm.Key) ? null : Vm.Key, Vm.Value, null,
+            _expected.Add(new ProduceRequest(Cluster.Id, Vm.Topic.Trim(), string.IsNullOrEmpty(Vm.Key) ? null : Vm.Key, Vm.Value ?? "", null,
                 PartitionOf(Vm.PartitionText))
             {
                 RawKey = keyUnchanged ? Encoding.UTF8.GetBytes(_original!.Key.Text) : null,
@@ -227,7 +227,7 @@ public class ProduceDialogTests
 
         private static string Describe(ProduceRequest r)
             => $"topic '{r.Topic}', partition {r.Partition?.ToString() ?? "by key"}, key {(r.RawKey is { } k ? Convert.ToHexString(k) : $"'{r.Key}'")}, "
-             + $"value {(r.RawValue is { } v ? Convert.ToHexString(v) : $"'{r.Value}'")}{(r.ValueSchemaId is int id ? $" (schema {id})" : "")}, "
+             + $"value {(r.RawValue is { } v ? Convert.ToHexString(v) : r.Value is null ? "none (a tombstone)" : $"'{r.Value}'")}{(r.ValueSchemaId is int id ? $" (schema {id})" : "")}, "
              + $"headers [{string.Join(", ", (r.RawHeaders ?? []).Select(h => $"{h.Key}={(h.Value is null ? "null" : Convert.ToHexString(h.Value))}"))}]"
              + (r.Headers is { Count: > 0 } d ? $" and {d.Count} more" : "");
     }
@@ -259,6 +259,18 @@ public class ProduceDialogTests
     [Fact]
     public void Cancel_is_not_possible_while_a_send_is_under_way()
         => Run(0, [new TypeValue(2), new ClickReview(), new ClickSend(), new ClickBack(), new ClickCancel(), new Answer(0)]);
+
+    [Fact]
+    public void A_new_message_with_no_value_typed_is_sent_empty_not_as_a_tombstone()
+        => Run(0, [new ClickReview(), new ClickSend(), new Answer(0)]);
+
+    [Fact]
+    public void The_review_says_when_the_value_is_empty()
+    {
+        var vm = new ProduceViewModel(new FakeProducer(), new JsMessageFilterFactory(TimeProvider.System), Cluster, "orders");
+        vm.ReviewCommand.Execute(null);
+        Assert.Contains("Value: empty (0 bytes)", vm.ReviewText);
+    }
 
     [Fact]
     public void Plain_text_that_looks_like_JSON_can_be_sent()
