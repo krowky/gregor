@@ -113,6 +113,7 @@ public class AvroTests
     [InlineData("\"2026-12-12T10:00:00.000Z\"", "\"2026-12-12\"", "\"12.30\"")]
     [InlineData("1797069600000", "\"2026-12-12T00:00:00Z\"", "12.3")]          // a timestamp as epoch millis, a decimal as a number
     [InlineData("\"2026-12-12T11:00:00+01:00\"", "\"2026-12-12\"", "\"12.3\"")] // another zone, the same instant
+    [InlineData("\"2026-12-12T10:00:00\"", "\"2026-12-12\"", "\"12.30\"")]       // no zone: UTC, whatever the computer's zone
     public void Logical_values_are_accepted_in_every_form_the_decoder_or_a_person_writes(string ts, string date, string dec)
         => AssertLogicalForms(ts, date, dec, "12.30");
 

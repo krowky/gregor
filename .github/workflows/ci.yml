@@ -37,3 +37,8 @@ jobs:
         run: dotnet test --project tests/Gregor.Core.Tests --no-build
       - name: Desktop tests
         run: dotnet test --project tests/Gregor.Desktop.Tests --no-build
+      # Timestamps without a zone must mean UTC whatever the computer's zone is; UTC runners can't tell.
+      - name: Core tests in another timezone
+        run: dotnet test --project tests/Gregor.Core.Tests --no-build
+        env:
+          TZ: America/New_York
