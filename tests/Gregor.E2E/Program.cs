@@ -270,6 +270,15 @@ using (var active = new Confluent.Kafka.ConsumerBuilder<byte[], byte[]>(new Conf
     active.Close();
 }
 
+// A group that doesn't exist yet can be previewed (the broker answers state Dead): the reset will create its commits.
+// Only failures of the group check itself stop a preview.
+var newGroupPreview = await clusters.PreviewResetAsync(new ResetOffsetsRequest
+{
+    ClusterId = conn.Id, GroupId = $"never-used-{Guid.NewGuid():N}", Topic = "orders", Strategy = ResetStrategy.Earliest,
+});
+Check("reset preview for a group that doesn't exist yet", newGroupPreview.Blocker is null && newGroupPreview.MemberCount == 0 && newGroupPreview.Rows.All(r => r.Current < 0),
+    $"state {newGroupPreview.GroupState}, {newGroupPreview.Rows.Count} partitions");
+
 // --- OS keychain (Linux Secret Service), only when a keyring is running ---
 if (Environment.GetEnvironmentVariable("GREGOR_TEST_KEYRING") == "1")
 {
