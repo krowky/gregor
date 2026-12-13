@@ -213,7 +213,19 @@ public sealed class ClusterService(IKafkaClientFactory factory, TimeProvider tim
             state = g.State.ToString();
             members = g.Members.Count;
         }
-        catch (DescribeConsumerGroupsException) { /* group may not exist yet: a reset creates its commits */ }
+        // A group that doesn't exist yet is fine (the reset creates its commits): brokers answer with state Dead, newer
+        // ones may answer GroupIdNotFound. Any other failure (timeout, no permission, broker down) means we don't know
+        // whether consumers are running, so the preview fails rather than reporting "0 active members".
+        catch (DescribeConsumerGroupsException ex)
+            when (ex.Results.ConsumerGroupDescriptions.All(d => d.Error.Code == ErrorCode.GroupIdNotFound)) { }
+        catch (Exception ex) when (ex is DescribeConsumerGroupsException or KafkaException)
+        {
+            var reason = ex is DescribeConsumerGroupsException d
+                ? d.Results.ConsumerGroupDescriptions.FirstOrDefault(x => x.Error.IsError)?.Error.Reason ?? d.Message
+                : ex.Message;
+            throw new InvalidOperationException(
+                $"Couldn't check whether {req.GroupId} has active members ({reason}), so the reset can't be previewed or applied. Try again.", ex);
+        }
 
         var topic = admin.GetMetadata(req.Topic, Timeout).Topics.Single();
         if (topic.Error.IsError) throw new KafkaException(topic.Error);
