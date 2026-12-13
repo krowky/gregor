@@ -80,5 +80,5 @@ from `<Version>` in `src/Gregor.Desktop/Gregor.Desktop.csproj`.
   `CultureInfo.InvariantCulture`. Mind the timezone too: CI runs Core tests a second time in `America/New_York`.
 - Web UI planned in **React** (Vite, TypeScript, TanStack Query/Virtual, Monaco) on top of `Gregor.Api`, but only
   after the owner has used the desktop app for a while. `Gregor.Api` needs auth and per-cluster permissions before it's
-  exposed beyond localhost.
+  exposed beyond localhost, and a filter sandbox that one large built-in allocation can't get past (issue #17).
 - Not yet built: editing Protobuf values, creating/deleting topics, ACLs, Kafka Connect.
